@@ -15,6 +15,12 @@ import java.util.Set;
  */
 public final class AudioBank {
 
+    /** Azure voices the built-in clips were generated with (tools/voicegen/gen_voice_azure.py). */
+    public static final String VOICE_JA = "ja-JP-NanamiNeural";
+    public static final String VOICE_EN = "en-US-AvaMultilingualNeural";
+
+    public static String voice(String lang) { return "ja".equals(lang) ? VOICE_JA : VOICE_EN; }
+
     private static Set<String> assetKeys;
 
     public static String key(String lang, String text) {

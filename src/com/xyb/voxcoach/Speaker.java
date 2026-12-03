@@ -26,6 +26,8 @@ import java.util.Set;
  *  - cloud:   OpenAI-compatible /audio/speech (SiliconFlow, OpenAI ...), cached as mp3
  *  - azure:   Microsoft Azure neural TTS, cached as mp3
  * Items of a list are played one by one; each item independently uses the best available source.
+ * In cloud / azure mode a built-in clip is used instead of the network when Azure is set to the voice the clips were
+ * made with, and for 5 minutes after an online failure (the failing item itself is retried from the clip too).
  */
 public class Speaker implements TextToSpeech.OnInitListener {
 
@@ -48,6 +50,10 @@ public class Speaker implements TextToSpeech.OnInitListener {
 
     private MediaPlayer player;
     private volatile int token = 0;
+
+    /** After an online TTS failure, use built-in clips instead of the network until this time (shared by all Speakers). */
+    private static volatile long cloudDownUntil = 0;
+    private static final long CLOUD_RETRY_MS = 5 * 60 * 1000L;
 
     public Speaker(Context c, String lang) {
         this.ctx = c.getApplicationContext();
@@ -179,8 +185,12 @@ public class Speaker implements TextToSpeech.OnInitListener {
         if (useBank && AudioBank.has(ctx, lang, text)) {
             if (playBank(text, speed, my, next)) return;
         }
-        // 2) cloud provider
+        // 2) cloud provider. A built-in clip is played instead when it would sound the same (Azure with the voice the
+        //    clips were made with) or when the online service failed recently (no key / no balance / offline).
         if (cloudProvider != null) {
+            if (AudioBank.has(ctx, lang, text) && (sameVoiceAsBank() || System.currentTimeMillis() < cloudDownUntil)) {
+                if (playBank(text, speed, my, next)) return;
+            }
             cloudItem(text, speed, my, next);
             return;
         }
@@ -210,6 +220,11 @@ public class Speaker implements TextToSpeech.OnInitListener {
     }
 
     // ------------------------------------------------------------------ media playback (bundled + cloud)
+
+    /** Azure is set to the very voice the built-in clips were generated with, so the clip sounds identical. */
+    private boolean sameVoiceAsBank() {
+        return "azure".equals(cloudProvider) && AudioBank.voice(lang).equals(Store.azureVoice(ctx, lang));
+    }
 
     private boolean playBank(String text, float speed, final int my, final Runnable next) {
         releasePlayer();
@@ -256,10 +271,18 @@ public class Speaker implements TextToSpeech.OnInitListener {
                     public void run() {
                         if (my != token) return;
                         if (fe != null || ff == null) {
-                            if (!warned) { warned = true; UI.toast(ctx, fe); }
+                            cloudDownUntil = System.currentTimeMillis() + CLOUD_RETRY_MS;
+                            boolean bank = AudioBank.has(ctx, lang, text);
+                            if (!warned) {
+                                warned = true;
+                                String msg = fe == null ? "在线语音合成失败" : fe;
+                                UI.toast(ctx, bank ? msg + "\n已改用内置录音，5 分钟后再试在线语音" : msg);
+                            }
+                            if (bank && playBank(text, speed, my, next)) return;
                             next.run();
                             return;
                         }
+                        cloudDownUntil = 0;
                         releasePlayer();
                         try {
                             player = new MediaPlayer();
