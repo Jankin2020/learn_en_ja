@@ -17,3 +17,8 @@ voice_assets.zip
 
 # Claude session hand-off copies
 Claude outputs/
+
+# Azure voice generation output (copied into assets/voice when approved)
+tools/voicegen/out_*/
+tools/voicegen/.venv/
+tools/voicegen/*.log

@@ -3,17 +3,14 @@
 这是一个英语和日语口语陪练 Android App，参照 Voca AI 设计。仓库地址：github.com/Jankin2020/learn_en_ja。
 用户用中文交流，手机是小米 K70（国行 ROM）。用户要求**不开代理**也能用；需要时可以开代理访问 Google。
 
-## 当前进度（2026-11-18）
-- 最新版本 **1.5**（`versionCode 7`），见 AndroidManifest.xml。
-- 1.5 的改动：「语音环境」页（VoiceActivity）改成可折叠分组，顶部显示「当前生效」，选中项标 ✓；
-  硅基流动的日语默认音色改为 claire。
-- **待办**
-  1. 确认 `VoiceActivity.java`、`Store.java`、`AndroidManifest.xml`、`VoxCoach.apk` 已经是 1.5 版本。
-     上个会话写入时电脑连接断开，这几个文件由用户手动替换，所以要先检查。
-  2. `git add -A && git commit`，然后用户运行 `push_to_github.ps1` 推送，打 tag `v1.5`，触发 Actions 发布 APK。
-  3. 1.4 / 1.4.1 / 1.5 都还**没有真机测试**。有两处容易出问题，需要用户反馈：
-     - 识别错误码 13 的自动切换。
-     - 内置离线音的播放和变速（PlaybackParams）。
+## 当前进度（2026-12-03）
+- 最新版本 **1.6**（`versionCode 8`），见 AndroidManifest.xml。跨客户端的进度记录在个人共享记忆 ai-memory（项目 `learn-en-ja`）。
+- 1.6：内置示范录音全部换成 Azure 神经语音（日语 ja-JP-NanamiNeural、英语 en-US-AvaMultilingualNeural），
+  用户试听后确认比硅基流动 CosyVoice2 和 Kokoro 都好。文件名（key）不变，App 代码没改。
+- 1.5：「语音环境」页改成可折叠分组；硅基流动日语默认音色 claire。Release 用 `KEYSTORE_BASE64` 签名（2026-11-18 起）。
+- **待办**：1.4–1.6 都还**没有真机测试**。需要用户反馈：
+  - 识别错误码 13 的自动切换。
+  - 内置离线音的播放和变速（PlaybackParams）。
 
 ## 构建（不用 Gradle）
 - 运行 `bash build.sh`，依次执行 aapt → javac → dx → zipalign → apksigner，产物是 `VoxCoach.apk`。
@@ -49,7 +46,12 @@
 - `content_packs/` 下有 6 个场景包和 `index.json`。
   修改某个包时，要把包文件和 index 里的 `version` 都加 1，App 才会检测到更新。
   推送后可以通过 purge.jsdelivr.net 刷新 CDN 缓存。
-- `assets/voice/` 下有 903 条 mp3，用 Kokoro-82M 生成（英语音色 af_heart，日语音色 jf_alpha）。
-  新增内容时：先用 `tools/voicegen/manifest.py` 生成清单，再用 `gen_voice.py` 合成，脚本支持断点续跑。
+- `assets/voice/` 下有 903 条 mp3，1.6 起用 Azure 生成（日语 Nanami，英语 Ava）。
+  新增内容时：先用 `tools/voicegen/manifest.py` 生成清单，再用 `gen_voice_azure.py` 合成到 `out_azure/`（断点续跑，免费档每 3 秒一条），
+  核对后复制进 `assets/voice/`。Key 用环境变量 `AZURE_SPEECH_KEY` 或运行时输入，**不要写进仓库**。
+  依赖：`tools/voicegen/.venv`（`pip install pyopenjtalk-plus`）；生成试听页时用 `--sample`。
+  合成规则：日语句子发原文，只有 OpenJTalk 读法与注音不一致的词才用 `<sub alias>`（带送假名比较，は/へ 按 ワ/エ 算）；
+  英语一律包 `<lang xml:lang='en-US'>`（多语言音色会把单独的 a/i/me 认成别的语言），单独的 `i` 合成为 `I`，单独的 `a` 用音标 /eɪ/。
+  旧的 `gen_voice.py`（Kokoro）保留作免费备选。
   新场景包可以加上 `"audio": "audio/"` 字段，再把录音放到 `content_packs/audio/<key>.mp3`，App 安装场景包时会自动下载。
 - 新增日语句子时，要用 Scorer 自测：注音里不能残留汉字，自己读自己的评分应该 ≥95。

@@ -9,7 +9,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Built-in offline voice clips (pre-generated with the open-source Kokoro model, see tools/voicegen),
+ * Built-in offline voice clips (pre-generated with Azure neural TTS - Nanami / Ava - see tools/voicegen),
  * plus clips downloaded together with content packs.
  *   assets/voice/<md5(lang|text)>.mp3   and   files/voice/<md5(lang|text)>.mp3
  */

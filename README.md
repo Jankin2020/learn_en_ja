@@ -1,6 +1,6 @@
 # VoxCoach：英语 / 日语 AI 口语陪练（Android）
 
-直接安装 `VoxCoach.apk` 即可使用（Android 6.0 及以上）。当前版本：1.5。
+直接安装 `VoxCoach.apk` 即可使用（Android 6.0 及以上）。当前版本：1.6。
 
 ## 功能
 
@@ -43,7 +43,7 @@ App 内入口：首页「语音环境」或 设置 → 语音环境。
 
 ## 内置离线语音（默认，不需要代理）
 
-App 自带 903 条英语和日语示范录音，放在 `assets/voice/`，约 9MB，用开源的 Kokoro-82M 模型（Apache-2.0）预先生成。英语是 af_heart 美音女声，日语是 jf_alpha 女声。
+App 自带 903 条英语和日语示范录音，放在 `assets/voice/`，用微软 Azure 神经语音预先生成（1.6 起；之前是开源的 Kokoro-82M）。日语是七海 Nanami，英语是 Ava 美音女声。
 
 - **覆盖范围**：全部内置句子、6 个场景包的句子和开场白、五十音和例词、对立词，以及英语句子里的每个单词（点单词单独听用的就是这些）。
 - **使用条件**：不需要代理、不需要 Key，断网也能播放。慢速播放是在本地变速，音调不变。
@@ -51,7 +51,8 @@ App 自带 903 条英语和日语示范录音，放在 `assets/voice/`，约 9MB
 - **换其他声音**：在「语音环境」把语音合成切到「系统引擎 / 在线(兼容) / Azure」即可。系统引擎下还能挑选 Google 等引擎的具体音色。
 - **重新生成或加新内容**：用 `tools/voicegen/`。
   1. `manifest.py` 根据题库生成待合成列表 `manifest.json`。
-  2. `gen_voice.py` 批量合成 mp3，可以断点续跑。环境要求写在脚本开头。
+  2. `gen_voice_azure.py` 用 Azure 批量合成 mp3，可以断点续跑，`--sample` 先生成几条试听。需要 Azure 语音 Key（环境变量 `AZURE_SPEECH_KEY`，没有就运行时提示输入），用法写在脚本开头。
+     旧的 `gen_voice.py`（Kokoro，本地免费）还保留着。
   3. 新的场景包如果带 `"audio": "audio/"` 字段，并把录音放在 `content_packs/audio/<key>.mp3`，App 安装或更新这个包时会自动下载对应录音。
 
 ## 让示范发音更像真人

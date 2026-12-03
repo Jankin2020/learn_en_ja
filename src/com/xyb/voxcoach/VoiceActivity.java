@@ -249,7 +249,7 @@ public class VoiceActivity extends Activity {
 
     private void fillTts(LinearLayout box) {
         String m = Store.ttsMode(this);
-        addRadio(box, "内置离线音（推荐）", "App 自带 " + AudioBank.assetCount(this) + " 条英/日录音，覆盖内置句子、场景包、五十音、单词；免代理、免 Key、可断网",
+        addRadio(box, "内置离线音（推荐）", "App 自带 " + AudioBank.assetCount(this) + " 条英/日录音（Azure 神经语音：日语七海、英语 Ava），覆盖内置句子、场景包、五十音、单词；免代理、免 Key、可断网",
                 "bundled".equals(m), ttsMode("bundled"));
         String e = Speaker.engine(this);
         addRadio(box, "系统引擎", "用手机里的语音引擎朗读 · 当前：" + (e == null ? "系统默认" : e), "system".equals(m), ttsMode("system"));
