@@ -25,6 +25,8 @@
 - 依赖：`apt install android-sdk-platform-23 aapt dalvik-exchange zipalign apksigner` 和 JDK。
   Windows 下用 WSL，或者推送后用 GitHub Actions 构建（配置在 `ci/build.yml`）。
   `push_to_github.ps1` 会把 `ci/build.yml` 复制到 `.github/workflows/`。
+- 推送：origin 是 SSH 别名 `git@github-jankin:Jankin2020/learn_en_ja.git`（2026-12-04 起；HTTPS 在国内经常被重置）。
+  `push_to_github.ps1` 会按 origin 是 SSH 还是 HTTPS 给出不同的提示，HTTPS 时才做代理检测和令牌提示。
 - 签名密钥是 `voxcoach.keystore`，密码 `voxcoach`。密钥只在本地，已被 .gitignore 排除。
   CI 里用 secret `KEYSTORE_BASE64` 签名，**丢了这个密钥就不能覆盖安装**。
 - 每次发版：把 Manifest 的 `versionCode` 加 1，并修改 `versionName`。
