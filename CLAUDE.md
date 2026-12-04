@@ -4,14 +4,19 @@
 用户用中文交流，手机是小米 K70（国行 ROM）。用户要求**不开代理**也能用；需要时可以开代理访问 Google。
 
 ## 当前进度（2026-12-03）
-- 最新版本 **1.6.1**（`versionCode 9`），见 AndroidManifest.xml。跨客户端的进度记录在个人共享记忆 ai-memory（项目 `learn-en-ja`）。
+- 最新版本 **1.6.2**（`versionCode 10`），见 AndroidManifest.xml。跨客户端的进度记录在个人共享记忆 ai-memory（项目 `learn-en-ja`）。
+- 1.6.2：用户反馈跟读常报「没有检测到声音」。`Rec` 两处修改：
+  - 在线识别的录音端点检测：背景噪音原来取开头 0.4 秒的**最大**音量（一开口或点击声就把门槛抬高），改成跳过前 2 帧后取**最小**音量；
+    没触发检测但录到明显比背景响的声音时，照样送去识别，不再直接报错。
+  - 系统识别：报 SPEECH_TIMEOUT、却从没回调 onBeginningOfSpeech、而 RMS 曾 ≥6 时（国行自带中文识别对英/日语的典型表现），
+    自动模式下当作服务不支持该语言，换下一个服务或在线识别（前提是有可换的）。
 - 1.6.1：`Speaker` 在 cloud / azure 模式下会用内置录音兜底——在线失败时改播内置录音并熔断 5 分钟（静态 `cloudDownUntil`）；
   Azure 音色等于 `AudioBank.VOICE_JA / VOICE_EN`（生成内置录音用的音色）时直接播内置录音。
 - 1.6：内置示范录音全部换成 Azure 神经语音（日语 ja-JP-NanamiNeural、英语 en-US-AvaMultilingualNeural），
   用户试听后确认比硅基流动 CosyVoice2 和 Kokoro 都好。文件名（key）不变，App 代码没改。
 - 1.5：「语音环境」页改成可折叠分组；硅基流动日语默认音色 claire。Release 用 `KEYSTORE_BASE64` 签名（2026-11-18 起）。
 - 换内置录音的音色时，要同时改 `gen_voice_azure.py` 的默认音色和 `AudioBank.VOICE_*`。
-- **待办**：1.4–1.6.1 都还**没有真机测试**。需要用户反馈：
+- **待办**：1.4–1.6.2 都还**没有真机测试**（1.6.2 的识别修改也要真机确认）。需要用户反馈：
   - 识别错误码 13 的自动切换。
   - 内置离线音的播放和变速（PlaybackParams）。
 

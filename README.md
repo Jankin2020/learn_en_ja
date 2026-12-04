@@ -1,6 +1,6 @@
 # VoxCoach：英语 / 日语 AI 口语陪练（Android）
 
-直接安装 `VoxCoach.apk` 即可使用（Android 6.0 及以上）。当前版本：1.6.1。
+直接安装 `VoxCoach.apk` 即可使用（Android 6.0 及以上）。当前版本：1.6.2。
 
 ## 功能
 

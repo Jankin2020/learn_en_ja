@@ -101,6 +101,7 @@ public class Rec implements RecognitionListener {
     private String curLang = "en", curService = "";
     private int switches;
     private boolean gotReady, usingCloud;
+    private float maxRms; // loudest onRmsChanged value of the current system session (Android scale, speech is ~6-10)
     private Intent lastIntent;
 
     private boolean autoMode() { return Store.asrService(ctx).length() == 0; }
@@ -119,6 +120,7 @@ public class Rec implements RecognitionListener {
         String lang = curLang;
         usingCloud = false;
         gotReady = false;
+        maxRms = -100f;
         if (sr == null) {
             ComponentName cn = pickService(ctx, lang);
             if (cn == null && autoMode() && !services(ctx).isEmpty()) {
@@ -185,7 +187,7 @@ public class Rec implements RecognitionListener {
 
     @Override public void onReadyForSpeech(Bundle params) { gotReady = true; if (cb != null) cb.onReady(); }
     @Override public void onBeginningOfSpeech() { tBegin = SystemClock.elapsedRealtime(); }
-    @Override public void onRmsChanged(float rmsdB) { if (cb != null) cb.onRms(rmsdB); }
+    @Override public void onRmsChanged(float rmsdB) { if (rmsdB > maxRms) maxRms = rmsdB; if (cb != null) cb.onRms(rmsdB); }
     @Override public void onBufferReceived(byte[] buffer) { }
     @Override public void onEndOfSpeech() { tEnd = SystemClock.elapsedRealtime(); }
     @Override public void onEvent(int eventType, Bundle params) { }
@@ -223,6 +225,17 @@ public class Rec implements RecognitionListener {
         boolean bindIssue = (error == SpeechRecognizer.ERROR_CLIENT || error == 11) && !gotReady;
         boolean netIssue = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
                 || error == SpeechRecognizer.ERROR_SERVER;
+        // "No speech" although the mic clearly heard a voice and the service never even reported the start of speech:
+        // typical of a built-in Chinese-only recognizer (e.g. on MIUI / HyperOS) fed English or Japanese.
+        // Treated as a service problem only when there is something else to switch to.
+        boolean deaf = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT && tBegin == 0 && maxRms >= 6f;
+        if (deaf && autoMode()) {
+            boolean other;
+            synchronized (SKIP) { SKIP.add(curLang + "|" + curService); }
+            other = !candidates(ctx, curLang).isEmpty() || cloudConfigured(ctx);
+            if (!other) synchronized (SKIP) { SKIP.remove(curLang + "|" + curService); }
+            else langIssue = true;
+        }
         if (langIssue || bindIssue || netIssue) {
             if (error == 13) tryModelDownload();
             destroy();
@@ -242,7 +255,11 @@ public class Rec implements RecognitionListener {
         String msg;
         switch (error) {
             case SpeechRecognizer.ERROR_NO_MATCH: msg = "没有听清，请再说一次（可以稍微大声、清楚一些）"; break;
-            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: msg = "没有检测到声音，点麦克风后请直接开口"; break;
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                msg = deaf ? "麦克风收到了声音，但识别服务没有反应：它可能不支持" + ("ja".equals(curLang) ? "日语" : "英语")
+                        + "。可到 设置 → 语音环境 把语音识别切到「在线识别」"
+                        : "没有检测到声音：等界面提示可以开始说之后再开口";
+                break;
             case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: msg = "没有麦克风权限，请在系统设置里允许"; break;
             case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: msg = "识别器忙，请稍后再试"; destroy(); break;
             case SpeechRecognizer.ERROR_AUDIO: msg = "录音出错，麦克风可能被其他应用占用"; break;
@@ -317,8 +334,11 @@ public class Rec implements RecognitionListener {
                         post(my, new Runnable() { public void run() { if (callback != null) callback.onReady(); } });
                         short[] buf = new short[rate / 10]; // 100 ms frames
                         long t0 = SystemClock.elapsedRealtime();
-                        double floor = -60;
-                        int loud = 0;
+                        // Background noise = the QUIETEST frame seen so far (pauses), not the loudest of the first moments:
+                        // people often start talking the instant they tap, and the tap itself is loud.
+                        double floor = 0, peak = -120;
+                        long peakAt = -1;
+                        int frames = 0, loud = 0;
                         while (my == cloudSession) {
                             int n = ar.read(buf, 0, buf.length);
                             long now = SystemClock.elapsedRealtime() - t0;
@@ -330,19 +350,29 @@ public class Rec implements RecognitionListener {
                             double sum = 0;
                             for (int i = 0; i < n; i++) { sum += (double) buf[i] * buf[i]; pcm.write(buf[i] & 0xff); pcm.write((buf[i] >> 8) & 0xff); }
                             double db = 10 * Math.log10(sum / n / (32768.0 * 32768.0) + 1e-12);
-                            if (now < 400) floor = Math.max(floor, db); // estimate background noise
-                            double thr = Math.max(-45, Math.min(-20, floor + 10));
                             final float level = (float) ((db + 55) / 4.0);
                             post(my, new Runnable() { public void run() { if (callback != null) callback.onRms(level); } });
+                            if (++frames <= 2) continue; // skip the tap click / mic warm-up
+                            floor = frames == 3 ? db : Math.min(floor, db);
+                            double f = Math.max(-65, Math.min(-35, floor));
+                            double thr = Math.max(-50, Math.min(-28, f + 12));
+                            if (db > peak) { peak = db; peakAt = now; }
                             if (db > thr) {
                                 loud++;
-                                if (loud >= 2 && !started) { started = true; first = Math.max(0, now - 200); }
+                                if (loud >= 2 && !started) { started = true; first = Math.max(0, now - 300); }
                                 if (started) lastVoice = now;
                             } else loud = 0;
                             if (stopRequested) break;
                             if (started && now - lastVoice > 1400) break;
-                            if (!started && now > 7000) { err = "没有检测到声音，点麦克风后请直接开口"; break; }
+                            if (!started && now > 8000) break;
                             if (now > 20000) break;
+                        }
+                        // The detector missed it but something clearly louder than the background was recorded:
+                        // let the recognizer decide instead of throwing the recording away.
+                        if (!started && peak - Math.max(-65, floor) >= 8) {
+                            started = true;
+                            first = 0;
+                            lastVoice = peakAt;
                         }
                     } catch (Exception e) {
                         err = "录音失败：" + e.getMessage();
@@ -351,7 +381,7 @@ public class Rec implements RecognitionListener {
                     }
                 }
                 if (my != cloudSession) return;
-                if (err == null && !started) err = "没有检测到声音";
+                if (err == null && !started) err = "没有检测到声音：请确认麦克风没被遮住，点麦克风后直接开口";
                 if (err != null) { final String fe = err; finishErr(my, callback, fe); return; }
                 post(my, new Runnable() { public void run() { if (callback != null) callback.onPartial("（识别中…）"); } });
                 final long dur = Math.max(0, lastVoice - first);
