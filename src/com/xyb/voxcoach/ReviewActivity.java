@@ -58,10 +58,13 @@ public class ReviewActivity extends Activity {
         }
         body.addView(ic, UI.matchWrap(this, 0, 4, 0, 12));
 
-        // weak sentences
-        List<Content.Sentence> weak = Store.weakSentences(this, lang);
+        // sentences due for review (spaced repetition)
+        List<Content.Sentence> weak = Store.dueSentences(this, lang);
+        int soon = Store.dueSoon(this, lang, 7);
         LinearLayout sc = UI.card(this);
-        sc.addView(UI.text(this, "📚 待复习句子（最近一次 < 75 分）· " + weak.size(), 16, UI.TEXT, true));
+        sc.addView(UI.text(this, "📚 今天该复习的句子 · " + weak.size(), 16, UI.TEXT, true));
+        sc.addView(UI.text(this, "按记忆曲线安排：读得越好，下次复习隔得越久；没读好的 10 分钟后再来。"
+                + (soon > 0 ? "未来 7 天还有 " + soon + " 句到期。" : ""), 12, UI.SUB, false), UI.matchWrap(this, 0, 4, 0, 0));
         if (weak.isEmpty()) {
             sc.addView(UI.text(this, "暂时没有，继续保持！", 13, UI.SUB, false), UI.matchWrap(this, 0, 6, 0, 0));
         } else {

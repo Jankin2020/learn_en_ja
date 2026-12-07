@@ -20,7 +20,12 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-/** SpeechRecognizer wrapper returning N-best + confidence + speech duration. Must be used on the main thread. */
+/**
+ * Speech recognition returning N-best + confidence + speech duration. Must be used on the main thread.
+ * Three back ends (Store.asrMode): on-device SenseVoice (LocalAsr, default once its model is downloaded), an online
+ * /audio/transcriptions API, or Android's SpeechRecognizer (services tried in turn when one cannot do the language).
+ * The first two record the microphone themselves (Vad decides when the learner has finished) and keep the take.
+ */
 public class Rec implements RecognitionListener {
 
     public interface Cb {
@@ -39,11 +44,32 @@ public class Rec implements RecognitionListener {
 
     public Rec(Context c) { ctx = c; }
 
-    public static boolean cloudMode(Context c) { return "cloud".equals(Store.asrMode(c)); }
+    /** The back end that will actually be used: "offline", "cloud" or "system". */
+    public static String effectiveMode(Context c) {
+        String m = Store.asrMode(c);
+        if ("offline".equals(m)) return LocalAsr.ready(c) ? "offline" : "system";
+        return m;
+    }
 
     public static boolean available(Context c) {
-        if (cloudMode(c)) return Store.audioReady(c);
-        return SpeechRecognizer.isRecognitionAvailable(c);
+        String m = effectiveMode(c);
+        if ("offline".equals(m)) return true;
+        if ("cloud".equals(m)) return Store.audioReady(c);
+        return SpeechRecognizer.isRecognitionAvailable(c) || LocalAsr.ready(c) || cloudConfigured(c);
+    }
+
+    /** Short description of the recognizer in use, for settings / home. */
+    public static String summary(Context c) {
+        String m = effectiveMode(c);
+        if ("offline".equals(m)) return "离线识别（SenseVoice）";
+        if ("cloud".equals(m)) return Store.audioReady(c) ? "在线识别" : "在线识别 · 未填 Key";
+        if (!SpeechRecognizer.isRecognitionAvailable(c)) return "❌ 不可用";
+        return "offline".equals(Store.asrMode(c)) ? "系统识别（离线识别未下载）" : "系统识别";
+    }
+
+    /** Starts loading the on-device model in the background when it is going to be used (the first load takes seconds). */
+    public static void prepare(Context c, String lang) {
+        if ("offline".equals(effectiveMode(c))) LocalAsr.warmUp(c, lang);
     }
 
     private static final String[] PREFERRED = {"com.google.android.googlequicksearchbox", "com.google.android.tts"};
@@ -88,42 +114,56 @@ public class Rec implements RecognitionListener {
         }
     }
 
-    /** User choice, else the best auto candidate, else null (system default). */
+    /** The best candidate, else null (system default). */
     public static ComponentName pickService(Context c) { return pickService(c, Store.lang(c)); }
 
     public static ComponentName pickService(Context c, String lang) {
-        String pref = Store.asrService(c);
-        if (pref.length() > 0) for (String[] s : services(c)) if (s[0].equals(pref)) return ComponentName.unflattenFromString(pref);
         List<String> cand = candidates(c, lang);
         return cand.isEmpty() ? null : ComponentName.unflattenFromString(cand.get(0));
     }
 
     private String curLang = "en", curService = "";
     private int switches;
-    private boolean gotReady, usingCloud;
+    private boolean gotReady, recording; // recording: this app records the mic itself (offline / cloud)
     private float maxRms; // loudest onRmsChanged value of the current system session (Android scale, speech is ~6-10)
     private Intent lastIntent;
 
-    private boolean autoMode() { return Store.asrService(ctx).length() == 0; }
-
     private static boolean cloudConfigured(Context c) { return Store.audioKeyRaw(c).length() > 0; }
 
-    public void start(String lang, Cb cb) {
+    private long cloudMaxMs = 20000;
+    private volatile String diag = "";
+    private volatile java.io.File lastTake;
+
+    /** One line describing how the last session went (recognizer, levels); for error messages and the voice-settings test. */
+    public String diag() { return diag; }
+
+    /** WAV of the last offline / online recognition attempt, or null (system recognizers do not hand out the audio). */
+    public java.io.File lastTake() { return lastTake; }
+
+    public void start(String lang, Cb cb) { start(lang, null, cb); }
+
+    /** @param expectText the text the user is going to read, if known: scales the online-recording time limit. */
+    public void start(String lang, String expectText, Cb cb) {
         this.cb = cb;
         this.curLang = lang;
         switches = 0;
-        if (cloudMode(ctx)) { startCloud(lang); return; }
+        diag = "";
+        lastTake = null;
+        cloudMaxMs = Vad.maxMs(expectText, "ja".equals(lang));
+        String m = effectiveMode(ctx);
+        if ("offline".equals(m)) { startRecord(lang, true); return; }
+        if ("cloud".equals(m)) { startRecord(lang, false); return; }
         startSystem();
     }
 
     private void startSystem() {
         String lang = curLang;
-        usingCloud = false;
+        recording = false;
         gotReady = false;
         maxRms = -100f;
         if (sr == null) {
             ComponentName cn = pickService(ctx, lang);
-            if (cn == null && autoMode() && !services(ctx).isEmpty()) {
+            if (cn == null && !services(ctx).isEmpty()) {
                 // every installed service already failed for this language
                 noRecognizer(SpeechRecognizer.ERROR_CLIENT);
                 return;
@@ -138,7 +178,7 @@ public class Rec implements RecognitionListener {
                 return;
             }
         }
-        String tag = "ja".equals(lang) ? "ja-JP" : ("UK".equals(Store.accent(ctx)) ? "en-GB" : "en-US");
+        String tag = "ja".equals(lang) ? "ja-JP" : "en-US";
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag);
@@ -163,7 +203,7 @@ public class Rec implements RecognitionListener {
     }
 
     public void stop() {
-        if (usingCloud || cloudMode(ctx)) { stopRequested = true; return; }
+        if (recording) { stopRequested = true; return; }
         if (sr != null && listening) sr.stopListening();
     }
 
@@ -207,7 +247,8 @@ public class Rec implements RecognitionListener {
         float[] conf = b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES);
         if (r == null) r = new ArrayList<String>();
         long dur = (tBegin > 0 && tEnd > tBegin) ? tEnd - tBegin : 0;
-        if (!r.isEmpty() && autoMode()) Store.setAsrOk(ctx, curLang, curService); // remember the service that works
+        diag = systemDiag(-1);
+        if (!r.isEmpty()) Store.setAsrOk(ctx, curLang, curService); // remember the service that works
         if (cb != null) {
             if (r.isEmpty()) cb.onError("没有听清，请靠近麦克风再说一次");
             else cb.onResult(r, conf != null && conf.length > 0 ? conf[0] : 0f, dur);
@@ -219,6 +260,7 @@ public class Rec implements RecognitionListener {
         boolean was = listening;
         listening = false;
         if (!was) return; // e.g. ERROR_CLIENT after our cancel(), or Google's spurious error after onResults
+        diag = systemDiag(error);
 
         // Service-level failures: language not supported / model not downloaded / cannot bind / no network to the service.
         boolean langIssue = error == 12 || error == 13 || error == 14;
@@ -229,24 +271,22 @@ public class Rec implements RecognitionListener {
         // typical of a built-in Chinese-only recognizer (e.g. on MIUI / HyperOS) fed English or Japanese.
         // Treated as a service problem only when there is something else to switch to.
         boolean deaf = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT && tBegin == 0 && maxRms >= 6f;
-        if (deaf && autoMode()) {
+        if (deaf) {
             boolean other;
             synchronized (SKIP) { SKIP.add(curLang + "|" + curService); }
-            other = !candidates(ctx, curLang).isEmpty() || cloudConfigured(ctx);
+            other = !candidates(ctx, curLang).isEmpty() || LocalAsr.ready(ctx) || cloudConfigured(ctx);
             if (!other) synchronized (SKIP) { SKIP.remove(curLang + "|" + curService); }
             else langIssue = true;
         }
         if (langIssue || bindIssue || netIssue) {
             if (error == 13) tryModelDownload();
             destroy();
-            if (autoMode()) {
-                synchronized (SKIP) { SKIP.add(curLang + "|" + curService); }
-                if (switches < 5 && !candidates(ctx, curLang).isEmpty()) {
-                    switches++;
-                    if (cb != null) cb.onPartial("（这个识别服务不可用，正在换一个…）");
-                    startSystem();
-                    return;
-                }
+            synchronized (SKIP) { SKIP.add(curLang + "|" + curService); }
+            if (switches < 5 && !candidates(ctx, curLang).isEmpty()) {
+                switches++;
+                if (cb != null) cb.onPartial("（这个识别服务不可用，正在换一个…）");
+                startSystem();
+                return;
             }
             noRecognizer(error);
             return;
@@ -257,7 +297,7 @@ public class Rec implements RecognitionListener {
             case SpeechRecognizer.ERROR_NO_MATCH: msg = "没有听清，请再说一次（可以稍微大声、清楚一些）"; break;
             case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
                 msg = deaf ? "麦克风收到了声音，但识别服务没有反应：它可能不支持" + ("ja".equals(curLang) ? "日语" : "英语")
-                        + "。可到 设置 → 语音环境 把语音识别切到「在线识别」"
+                        + "。可到 设置 → 语音环境 下载离线识别"
                         : "没有检测到声音：等界面提示可以开始说之后再开口";
                 break;
             case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: msg = "没有麦克风权限，请在系统设置里允许"; break;
@@ -271,11 +311,24 @@ public class Rec implements RecognitionListener {
         if (cb != null) cb.onError(msg);
     }
 
-    /** No usable system recognizer: fall back to cloud ASR when configured, otherwise explain what to do. */
+    private String systemDiag(int error) {
+        ComponentName cn = curService.length() == 0 ? null : ComponentName.unflattenFromString(curService);
+        return "系统识别 " + (cn == null ? "（系统默认）" : cn.getPackageName())
+                + (maxRms <= -100f ? " · 音量峰值 无" : String.format(java.util.Locale.US, " · 音量峰值 %.1f", maxRms))
+                + " · 听到开口：" + (tBegin > 0 ? "是" : "否")
+                + (error >= 0 ? " · 错误码 " + error : "");
+    }
+
+    /** No usable system recognizer: fall back to offline / cloud ASR when possible, otherwise explain what to do. */
     private void noRecognizer(int error) {
+        if (LocalAsr.ready(ctx)) {
+            if (cb != null) cb.onPartial("（改用离线识别…）");
+            startRecord(curLang, true);
+            return;
+        }
         if (cloudConfigured(ctx)) {
             if (cb != null) cb.onPartial("（改用在线识别…）");
-            startCloud(curLang);
+            startRecord(curLang, false);
             return;
         }
         String l = "ja".equals(curLang) ? "日语" : "英语";
@@ -284,7 +337,7 @@ public class Rec implements RecognitionListener {
             msg = "语音识别连不上服务器（Google 识别需要代理）。";
         else
             msg = "手机上的语音识别服务不支持" + l + "，或还没下载" + l + "离线识别包（错误码 " + error + "）。";
-        msg += "\n不想开代理的话：设置 → 语音环境 → 语音识别选「在线识别」，填硅基流动的 Key（国内直连，注册送额度）即可。";
+        msg += "\n推荐：设置 → 语音环境 → 下载「离线识别」（约 230MB，一次下载，之后不用联网、不用代理）。";
         if (cb != null) cb.onError(msg);
     }
 
@@ -297,29 +350,30 @@ public class Rec implements RecognitionListener {
         } catch (Throwable ignored) { }
     }
 
-    // ------------------------------------------------------------------ cloud ASR (record WAV + /audio/transcriptions)
+    // ------------------------------------------------------------------ own recording + offline SenseVoice / online API
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile int cloudSession = 0;
     private volatile boolean stopRequested;
     private static final Object MIC_LOCK = new Object();
 
-    private void startCloud(final String lang) {
-        if (!Store.audioReady(ctx)) {
-            if (cb != null) cb.onError("在线识别未配置：设置 → 语音环境 → 在线语音");
+    private void startRecord(final String lang, final boolean offline) {
+        if (!offline && !Store.audioReady(ctx)) {
+            if (cb != null) cb.onError("在线识别未配置：设置 → 语音环境 → 在线识别，填 Key");
             return;
         }
+        if (offline) LocalAsr.warmUp(ctx, lang); // load the model while the learner speaks
+        final String label = offline ? "离线识别" : "在线识别";
         final int my = ++cloudSession;
         stopRequested = false;
         listening = true;
-        usingCloud = true;
+        recording = true;
         final Cb callback = cb;
+        final Vad vad = new Vad(cloudMaxMs);
         new Thread(new Runnable() {
             public void run() {
                 final int rate = 16000;
                 ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-                long first = -1, lastVoice = -1;
-                boolean started = false;
                 String err = null;
                 synchronized (MIC_LOCK) { // a previous (cancelled) session may still be releasing the mic
                     if (my != cloudSession) return;
@@ -334,46 +388,24 @@ public class Rec implements RecognitionListener {
                         post(my, new Runnable() { public void run() { if (callback != null) callback.onReady(); } });
                         short[] buf = new short[rate / 10]; // 100 ms frames
                         long t0 = SystemClock.elapsedRealtime();
-                        // Background noise = the QUIETEST frame seen so far (pauses), not the loudest of the first moments:
-                        // people often start talking the instant they tap, and the tap itself is loud.
-                        double floor = 0, peak = -120;
-                        long peakAt = -1;
-                        int frames = 0, loud = 0;
+                        int reads0 = 0;
                         while (my == cloudSession) {
                             int n = ar.read(buf, 0, buf.length);
                             long now = SystemClock.elapsedRealtime() - t0;
                             if (n < 0) throw new Exception("读取麦克风出错（" + n + "）");
                             if (n == 0) {
-                                if (stopRequested || now > 20000) break;
+                                reads0++;
+                                if (stopRequested || now > cloudMaxMs) break;
                                 continue;
                             }
-                            double sum = 0;
-                            for (int i = 0; i < n; i++) { sum += (double) buf[i] * buf[i]; pcm.write(buf[i] & 0xff); pcm.write((buf[i] >> 8) & 0xff); }
-                            double db = 10 * Math.log10(sum / n / (32768.0 * 32768.0) + 1e-12);
-                            final float level = (float) ((db + 55) / 4.0);
+                            for (int i = 0; i < n; i++) { pcm.write(buf[i] & 0xff); pcm.write((buf[i] >> 8) & 0xff); }
+                            double db = Vad.db(buf, n);
+                            final float level = (float) ((Math.max(db, -80) + 55) / 4.0);
                             post(my, new Runnable() { public void run() { if (callback != null) callback.onRms(level); } });
-                            if (++frames <= 2) continue; // skip the tap click / mic warm-up
-                            floor = frames == 3 ? db : Math.min(floor, db);
-                            double f = Math.max(-65, Math.min(-35, floor));
-                            double thr = Math.max(-50, Math.min(-28, f + 12));
-                            if (db > peak) { peak = db; peakAt = now; }
-                            if (db > thr) {
-                                loud++;
-                                if (loud >= 2 && !started) { started = true; first = Math.max(0, now - 300); }
-                                if (started) lastVoice = now;
-                            } else loud = 0;
-                            if (stopRequested) break;
-                            if (started && now - lastVoice > 1400) break;
-                            if (!started && now > 8000) break;
-                            if (now > 20000) break;
+                            if (vad.feed(db, db <= -120, now) || stopRequested) break;
                         }
-                        // The detector missed it but something clearly louder than the background was recorded:
-                        // let the recognizer decide instead of throwing the recording away.
-                        if (!started && peak - Math.max(-65, floor) >= 8) {
-                            started = true;
-                            first = 0;
-                            lastVoice = peakAt;
-                        }
+                        vad.finish();
+                        diag = label + " · " + vad.describe() + (reads0 > 0 ? " · 空读 " + reads0 + " 次" : "");
                     } catch (Exception e) {
                         err = "录音失败：" + e.getMessage();
                     } finally {
@@ -381,12 +413,30 @@ public class Rec implements RecognitionListener {
                     }
                 }
                 if (my != cloudSession) return;
-                if (err == null && !started) err = "没有检测到声音：请确认麦克风没被遮住，点麦克风后直接开口";
+                if (err == null && vad.onlyDigitalSilence())
+                    err = "麦克风没有任何信号：可能被其他应用占用，或被系统的隐私设置禁用了麦克风\n（诊断：" + diag + "）";
+                else if (err == null && !vad.started())
+                    err = "没有检测到声音：请确认麦克风没被遮住，点麦克风后直接开口\n（诊断：" + diag + "）";
                 if (err != null) { final String fe = err; finishErr(my, callback, fe); return; }
                 post(my, new Runnable() { public void run() { if (callback != null) callback.onPartial("（识别中…）"); } });
-                final long dur = Math.max(0, lastVoice - first);
+                final long dur = Math.max(0, vad.lastVoice() - vad.first());
+                byte[] wav = CloudAudio.wav(pcm.toByteArray(), rate);
+                // keep the take so the learner can listen to themselves (one file, overwritten each time)
+                java.io.File take = new java.io.File(ctx.getCacheDir(), "last_take.wav");
+                java.io.FileOutputStream fo = null;
+                try { fo = new java.io.FileOutputStream(take); fo.write(wav); if (my == cloudSession) lastTake = take; }
+                catch (Exception ignored) { }
+                finally { if (fo != null) try { fo.close(); } catch (Exception ignored) { } }
                 try {
-                    final String text = CloudAudio.transcribe(ctx, CloudAudio.wav(pcm.toByteArray(), rate), lang);
+                    final String text;
+                    if (offline) {
+                        byte[] b = pcm.toByteArray();
+                        short[] s = new short[b.length / 2];
+                        for (int i = 0; i < s.length; i++) s[i] = (short) ((b[2 * i] & 0xff) | (b[2 * i + 1] << 8));
+                        text = LocalAsr.get(ctx, lang).recognize(s, s.length, rate);
+                    } else {
+                        text = CloudAudio.transcribe(ctx, wav, lang);
+                    }
                     post(my, new Runnable() {
                         public void run() {
                             listening = false;
@@ -395,8 +445,8 @@ public class Rec implements RecognitionListener {
                             else { List<String> l = new ArrayList<String>(); l.add(text); callback.onResult(l, 0f, dur); }
                         }
                     });
-                } catch (Exception e) {
-                    finishErr(my, callback, e.getMessage());
+                } catch (Throwable e) {
+                    finishErr(my, callback, (offline ? "离线识别出错：" : "") + (e.getMessage() == null ? e.toString() : e.getMessage()));
                 }
             }
         }).start();

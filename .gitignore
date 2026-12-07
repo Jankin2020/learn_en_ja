@@ -1,5 +1,8 @@
 # build output
 build/
+# native libraries fetched by build.sh (sherpa-onnx)
+/.deps/
+/lib/
 *.apk
 *.part
 # signing key: keep it locally / in GitHub Secrets, never commit it

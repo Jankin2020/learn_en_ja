@@ -45,6 +45,7 @@ public class KanaActivity extends Activity {
         super.onCreate(b);
         sp = new Speaker(this, "ja");
         rec = new Rec(this);
+        Rec.prepare(this, "ja");
         LinearLayout body = UI.screen(this, "五十音", null);
 
         body.addView(chipRow(TABS, tabChips, new Pick() { public void pick(int i) { tab = i; refresh(); } }), UI.matchWrap(this, -3, 0, -3, 6));

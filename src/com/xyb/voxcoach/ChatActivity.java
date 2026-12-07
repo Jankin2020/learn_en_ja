@@ -50,6 +50,7 @@ public class ChatActivity extends Activity {
         ja = "ja".equals(lang);
         sp = new Speaker(this, lang);
         rec = new Rec(this);
+        Rec.prepare(this, lang);
     }
 
     @Override

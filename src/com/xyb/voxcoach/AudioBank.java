@@ -46,13 +46,8 @@ public final class AudioBank {
         return d;
     }
 
-    /** English clips are recorded with a US voice: skip them when the learner chose a British accent. */
-    private static boolean usable(Context c, String lang) {
-        return !"en".equals(lang) || !"UK".equals(Store.accent(c));
-    }
-
     public static boolean has(Context c, String lang, String text) {
-        if (text == null || text.trim().length() == 0 || !usable(c, lang)) return false;
+        if (text == null || text.trim().length() == 0) return false;
         String k = key(lang, text);
         return assets(c).contains(k) || new File(dlDir(c), k + ".mp3").exists();
     }

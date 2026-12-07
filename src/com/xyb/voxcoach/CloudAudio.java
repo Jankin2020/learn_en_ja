@@ -27,10 +27,9 @@ public final class CloudAudio {
         return b;
     }
 
-    /** Synthesizes text to an mp3 file with the provider chosen in settings (OpenAI-compatible or Azure). */
+    /** Synthesizes text to an mp3 file with the online voice chosen in settings (Azure). */
     public static File tts(Context c, String text, String lang, float speed) throws Exception {
-        if ("azure".equals(Store.cloudProvider(c))) return azureTts(c, text, lang, speed, Store.azureVoice(c, lang));
-        return openaiTts(c, text, lang, speed);
+        return azureTts(c, text, lang, speed, Store.azureVoice(c, lang));
     }
 
     private static float clampSpeed(float speed) {
@@ -46,31 +45,6 @@ public final class CloudAudio {
     private static boolean cached(File f) {
         if (f.exists() && f.length() > 0) { f.setLastModified(System.currentTimeMillis()); return true; } // LRU for trimCache
         return false;
-    }
-
-    /** OpenAI-compatible /audio/speech (SiliconFlow CosyVoice, OpenAI tts-1 / gpt-4o-mini-tts, ...). */
-    public static File openaiTts(Context c, String text, String lang, float speed) throws Exception {
-        String model = Store.ttsModel(c), voice = Store.ttsVoice(c, lang);
-        float sp = clampSpeed(speed);
-        File f = cacheFile(c, model + "|" + voice + "|" + sp + "|" + text);
-        if (cached(f)) return f;
-        JSONObject body = new JSONObject();
-        body.put("model", model);
-        body.put("input", text);
-        if (voice.length() > 0) body.put("voice", voice);
-        body.put("response_format", "mp3");
-        body.put("speed", sp);
-        if (model.startsWith("gpt-4o")) {
-            body.put("instructions", "ja".equals(lang)
-                    ? "Speak natural standard Japanese (Tokyo accent) clearly, like a friendly native teacher."
-                    : "Speak natural, clear " + ("UK".equals(Store.accent(c)) ? "British" : "American") + " English like a friendly native teacher.");
-        }
-        HttpURLConnection con = open(c, base(c) + "/audio/speech");
-        con.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        OutputStream os = con.getOutputStream();
-        os.write(body.toString().getBytes("UTF-8"));
-        os.close();
-        return download(con, f, "在线 TTS");
     }
 
     /** Microsoft Azure neural TTS via REST + SSML. */

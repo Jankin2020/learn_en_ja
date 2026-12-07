@@ -23,7 +23,6 @@ import org.json.JSONArray;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,9 +43,13 @@ public class PracticeActivity extends Activity {
     private int sessionCount, sessionSum;
     private Scorer.Result last;
     private boolean showZh;
+    private boolean srsDone;       // this showing of the sentence already went into the review schedule
+    private boolean auto;          // shadowing loop (Store.autoShadow)
+    private int autoToken, tries;  // autoToken invalidates pending loop steps; tries = attempts on this showing
+    private static final int AUTO_PASS = 85, AUTO_TRIES = 3;
 
     private TextView levelChip, sessionInfo, mainText, readingText, zhText, micBtn, micStatus, notice;
-    private TextView scoreBig, scoreWord, heardText, issuesText, aiText, aiBtn, recBtn;
+    private TextView scoreBig, scoreWord, heardText, issuesText, aiText, aiBtn, recBtn, autoChip, mineBtn;
     private LinearLayout resultCard;
     private ProgressBar accBar, compBar, fluBar;
     private TextView accVal, compVal, fluVal;
@@ -84,6 +87,14 @@ public class PracticeActivity extends Activity {
         sessionInfo = UI.text(this, "", 12, UI.SUB, false);
         info.addView(sessionInfo);
         body.addView(info, UI.matchWrap(this, 0, 4, 0, 10));
+
+        auto = Store.autoShadow(this) && !"word".equals(mode);
+        if (!"word".equals(mode)) {
+            autoChip = UI.chip(this, "", auto);
+            autoChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleAuto(); } });
+            renderAuto();
+            body.addView(autoChip, UI.matchWrap(this, 0, 0, 0, 10));
+        }
 
         // sentence card
         LinearLayout card = UI.card(this);
@@ -137,15 +148,23 @@ public class PracticeActivity extends Activity {
         resultCard = UI.card(this);
         resultCard.setVisibility(View.GONE);
         LinearLayout top = UI.hbox(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
         scoreBig = UI.text(this, "0", 46, UI.GREEN, true);
         top.addView(scoreBig);
         LinearLayout sw = UI.vbox(this);
         scoreWord = UI.text(this, "", 18, UI.TEXT, true);
         sw.addView(scoreWord);
         sw.addView(UI.text(this, "综合得分", 12, UI.SUB, false));
-        LinearLayout.LayoutParams swp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams swp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         swp.setMargins(UI.dp(this, 14), 0, 0, 0);
         top.addView(sw, swp);
+        // offline / online recognition keeps the take: listen to yourself, then the model
+        mineBtn = UI.chip(this, "▶ 听我读的", false);
+        mineBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { File f = rec.lastTake(); if (f != null) { autoToken++; playMineThenModel(f); } }
+        });
+        mineBtn.setVisibility(View.GONE);
+        top.addView(mineBtn);
         resultCard.addView(top);
 
         accBar = UI.bar(this, 100, 0, UI.GREEN); accVal = UI.text(this, "", 13, UI.TEXT, true);
@@ -160,7 +179,7 @@ public class PracticeActivity extends Activity {
         issuesText = UI.text(this, "", 14, UI.TEXT, false);
         resultCard.addView(issuesText, UI.matchWrap(this, 0, 8, 0, 0));
         aiText = UI.text(this, "", 14, UI.TEXT, false);
-        aiText.setBackground(UI.round(this, 0xFFF7F3FF, 12));
+        aiText.setBackground(UI.round(this, 0xFFF1F5FB, 12));
         aiText.setPadding(UI.dp(this, 12), UI.dp(this, 10), UI.dp(this, 12), UI.dp(this, 10));
         aiText.setVisibility(View.GONE);
         aiText.setTextIsSelectable(true);
@@ -186,13 +205,13 @@ public class PracticeActivity extends Activity {
 
         sp = new Speaker(this, lang);
         rec = new Rec(this);
+        Rec.prepare(this, lang);
         recFile = new File(getCacheDir(), "my_voice.m4a");
 
         // initial queue
         if ("review".equals(mode)) {
-            queue.addAll(Store.weakSentences(this, lang));
-            Collections.shuffle(queue);
-            if (queue.isEmpty()) UI.toast(this, "暂时没有低于 75 分的句子，先做常规练习吧");
+            queue.addAll(Store.dueSentences(this, lang));
+            if (queue.isEmpty()) UI.toast(this, "今天没有到期的句子，先做常规练习吧");
         } else if ("word".equals(mode)) {
             String w = getIntent().getStringExtra("text");
             queue.add(new Content.Sentence(lang, "word", Store.level(this, lang), w == null ? "hello" : w, "单词纠音"));
@@ -222,6 +241,9 @@ public class PracticeActivity extends Activity {
         else if ("word".equals(mode) && cur != null) { /* keep */ }
         else cur = Store.nextSentence(this, lang, prev);
         last = null;
+        srsDone = false;
+        tries = 0;
+        final int my = ++autoToken;
         resultCard.setVisibility(View.GONE);
         aiText.setVisibility(View.GONE);
         render(null);
@@ -230,7 +252,55 @@ public class PracticeActivity extends Activity {
         levelChip.setText(Content.levelName(lang, Math.max(1, Math.min(4, cur.level))) + src + (best >= 0 ? " · 最佳 " + best : ""));
         updateSession();
         micStatus.setText("先听一遍，再点麦克风跟读");
-        h.postDelayed(new Runnable() { public void run() { playStd(1.0f); } }, 350);
+        h.postDelayed(new Runnable() {
+            public void run() { if (auto) autoRound(my); else playStd(1.0f); }
+        }, 350);
+    }
+
+    // ------------------------------------------------------------------ shadowing loop
+
+    private void renderAuto() {
+        if (autoChip == null) return;
+        autoChip.setText(auto ? "🔁 自动跟读：开（读到 " + AUTO_PASS + " 分或 " + AUTO_TRIES + " 遍后自动下一句）" : "🔁 自动跟读：关");
+        UI.setChip(this, autoChip, auto);
+    }
+
+    private void toggleAuto() {
+        auto = !auto;
+        Store.setAutoShadow(this, auto);
+        renderAuto();
+        final int my = ++autoToken; // cancels pending steps when turned off
+        if (auto && !rec.listening) autoRound(my);
+        else if (!auto && !rec.listening) micStatus.setText("点击麦克风，跟读上面的句子");
+    }
+
+    /** Plays the model sentence, then starts listening right away. */
+    private void autoRound(final int my) {
+        if (my != autoToken || isFinishing()) return;
+        if (rec.listening) rec.cancel();
+        stopPlayer();
+        micStatus.setText("🔁 听示范，播完直接跟读");
+        sp.speak(cur.text, rate(), listenAfter(my));
+    }
+
+    private Speaker.Done listenAfter(final int my) {
+        return new Speaker.Done() {
+            public void done() {
+                h.postDelayed(new Runnable() {
+                    public void run() { if (my == autoToken && !isFinishing() && !rec.listening) onMic(); }
+                }, 250);
+            }
+        };
+    }
+
+    private Speaker.Done nextAfter(final int my, final String why) {
+        return new Speaker.Done() {
+            public void done() {
+                if (my != autoToken) return;
+                micStatus.setText(why + "，3 秒后下一句（点任意按钮可停下）");
+                h.postDelayed(new Runnable() { public void run() { if (my == autoToken && !isFinishing()) next(); } }, 3000);
+            }
+        };
     }
 
     private void updateSession() {
@@ -241,6 +311,7 @@ public class PracticeActivity extends Activity {
     private float rate() { return slowMode ? 0.7f : 1.0f; }
 
     private void playStd(float r) {
+        autoToken++; // a manual replay pauses the shadowing loop until the next attempt is scored
         if (rec.listening) rec.cancel();
         stopPlayer();
         sp.speak(cur.text, r == 1.0f ? rate() : r, null);
@@ -252,6 +323,7 @@ public class PracticeActivity extends Activity {
         final int color; final boolean underline; final String say;
         TokenSpan(int color, boolean underline, String say) { this.color = color; this.underline = underline; this.say = say; }
         @Override public void onClick(View widget) {
+            autoToken++;
             if (rec.listening) rec.cancel();
             stopPlayer();
             if (say == null) sp.speak(cur.text, 0.65f, null);
@@ -335,7 +407,7 @@ public class PracticeActivity extends Activity {
         sp.stop();
         UI.micActive(this, micBtn, true);
         micStatus.setText("准备中…");
-        rec.start(lang, new Rec.Cb() {
+        rec.start(lang, cur.text, new Rec.Cb() {
             public void onReady() { micStatus.setText("请开始朗读…（读完会自动结束，也可再点一下）"); }
             public void onPartial(String text) { micStatus.setText("“" + text + "”"); }
             public void onRms(float db) {
@@ -380,11 +452,31 @@ public class PracticeActivity extends Activity {
         issuesText.setText(sb.toString());
 
         String lvMsg = null;
+        String srsMsg = null;
         if ("word".equals(mode)) Store.tick(this);
-        else lvMsg = Store.recordSentence(this, lang, cur.id, r.overall);
+        else {
+            lvMsg = Store.recordSentence(this, lang, cur.id, r.overall);
+            // only the first attempt of each showing counts for the review schedule: a re-read right after
+            // hearing the model again says little about how well the sentence was remembered
+            if (!srsDone) {
+                srsDone = true;
+                Srs.Card k = Store.srsReview(this, lang, cur.id, r.overall);
+                long days = Math.round((k.due - k.last) / (double) Srs.DAY);
+                srsMsg = k.due - k.last < Srs.DAY ? "没读好，10 分钟后会再安排复习这句" : "下次复习：" + days + " 天后";
+            }
+        }
         sessionCount++;
         sessionSum += r.overall;
         updateSession();
+        mineBtn.setVisibility(rec.lastTake() != null ? View.VISIBLE : View.GONE);
+
+        // shadowing loop: decide what follows (the drill below may play first)
+        final int my = ++autoToken;
+        tries++;
+        boolean moveOn = r.overall >= AUTO_PASS || tries >= AUTO_TRIES;
+        String why = r.overall >= AUTO_PASS ? "👍 读得不错" : "已经读了 " + tries + " 遍";
+        Speaker.Done after = !auto ? null : moveOn ? nextAfter(my, why) : listenAfter(my);
+        boolean drilled = false;
 
         // adaptive coaching inside the session
         StringBuilder note = new StringBuilder();
@@ -394,10 +486,12 @@ public class PracticeActivity extends Activity {
             if (f >= 2 && !slowMode) {
                 slowMode = true;
                 note.append("连续两次低于 70 分：已切换到慢速示范，下面会逐个播放读错的部分，再完整慢读一遍。");
-                drill(r);
+                drill(r, after);
+                drilled = true;
             } else if (f >= 2) {
                 note.append("再听一遍问题部分 👇");
-                drill(r);
+                drill(r, after);
+                drilled = true;
             }
         } else if (r.overall >= 85) {
             fails.remove(cur.id);
@@ -407,8 +501,17 @@ public class PracticeActivity extends Activity {
             }
         }
         if (lvMsg != null) note.append(note.length() > 0 ? "\n" : "").append(lvMsg);
+        if (srsMsg != null) note.append(note.length() > 0 ? "\n" : "").append("📅 ").append(srsMsg);
         if (note.length() > 0) { notice.setText(note.toString()); notice.setVisibility(View.VISIBLE); }
         else notice.setVisibility(View.GONE);
+
+        if (auto && !drilled) {
+            if (moveOn) after.done();
+            else {
+                micStatus.setText("🔁 再听一遍示范，然后再读");
+                h.postDelayed(new Runnable() { public void run() { autoRound(my); } }, 1500);
+            }
+        }
     }
 
     private void setBar(ProgressBar b, TextView v, int val) {
@@ -417,8 +520,8 @@ public class PracticeActivity extends Activity {
         v.setText(String.valueOf(val));
     }
 
-    /** Plays the mis-pronounced chunks one by one, then the whole sentence slowly. */
-    private void drill(Scorer.Result r) {
+    /** Plays the mis-pronounced chunks one by one, then the whole sentence slowly; {@code done} may be null. */
+    private void drill(Scorer.Result r, Speaker.Done done) {
         List<String> items = new ArrayList<String>();
         if (!ja) {
             for (int i = 0; i < r.display.size(); i++) {
@@ -445,7 +548,7 @@ public class PracticeActivity extends Activity {
         if (items.size() > 5) items = items.subList(0, 5);
         items = new ArrayList<String>(items);
         items.add(cur.text);
-        sp.speakList(items, 0.7f, null);
+        sp.speakList(items, 0.7f, done);
     }
 
     // ------------------------------------------------------------------ record & compare
@@ -453,6 +556,7 @@ public class PracticeActivity extends Activity {
     private void toggleRecord() {
         if (recording) { stopRecording(true); return; }
         if (!UI.ensureMic(this)) return;
+        autoToken++;
         if (rec.listening) rec.cancel();
         sp.stop();
         stopPlayer();
@@ -487,25 +591,30 @@ public class PracticeActivity extends Activity {
         releaseRecorder();
         recording = false;
         recBtn.setText("🎙 录音对比");
-        if (play && ok) {
-            micStatus.setText("▶ 你的录音 → 标准发音");
-            try {
-                player = new MediaPlayer();
-                player.setDataSource(recFile.getAbsolutePath());
-                player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                    public void onCompletion(MediaPlayer mp) {
-                        stopPlayer();
-                        h.postDelayed(new Runnable() { public void run() { sp.speak(cur.text, rate(), null); } }, 300);
-                    }
-                });
-                player.prepare();
-                player.start();
-            } catch (Exception e) {
-                stopPlayer();
-                UI.toast(this, "播放失败：" + e.getMessage());
-            }
-        } else if (play) {
-            micStatus.setText("录音太短了，再试一次");
+        if (play && ok) playMineThenModel(recFile);
+        else if (play) micStatus.setText("录音太短了，再试一次");
+    }
+
+    /** Plays the learner's recording, then the model sentence. */
+    private void playMineThenModel(File f) {
+        if (rec.listening) rec.cancel();
+        sp.stop();
+        stopPlayer();
+        micStatus.setText("▶ 你的录音 → 标准发音");
+        try {
+            player = new MediaPlayer();
+            player.setDataSource(f.getAbsolutePath());
+            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                public void onCompletion(MediaPlayer mp) {
+                    stopPlayer();
+                    h.postDelayed(new Runnable() { public void run() { sp.speak(cur.text, rate(), null); } }, 300);
+                }
+            });
+            player.prepare();
+            player.start();
+        } catch (Exception e) {
+            stopPlayer();
+            UI.toast(this, "播放失败：" + e.getMessage());
         }
     }
 

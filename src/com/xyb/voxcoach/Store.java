@@ -12,9 +12,11 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 
 /** Local persistence + adaptive learning logic. */
@@ -44,8 +46,9 @@ public final class Store {
     public static boolean showZh(Context c) { return sp(c).getBoolean("show_zh", true); }
     public static void setShowZh(Context c, boolean b) { sp(c).edit().putBoolean("show_zh", b).apply(); }
 
-    public static String accent(Context c) { return sp(c).getString("accent", "US"); }
-    public static void setAccent(Context c, String a) { sp(c).edit().putString("accent", a).apply(); }
+    /** Shadowing loop: play the model, listen, repeat until the sentence is read well (or 3 tries), then move on. */
+    public static boolean autoShadow(Context c) { return sp(c).getBoolean("auto_shadow", false); }
+    public static void setAutoShadow(Context c, boolean b) { sp(c).edit().putBoolean("auto_shadow", b).apply(); }
 
     public static float ttsRate(Context c) { return sp(c).getFloat("tts_rate", 0.95f); }
     public static void setTtsRate(Context c, float r) { sp(c).edit().putFloat("tts_rate", r).apply(); }
@@ -61,31 +64,30 @@ public final class Store {
 
     // ------------------------------------------------------------------ voice engines
 
-    /** "system" (Android TTS engine) or "cloud" (OpenAI-compatible /audio/speech). */
-    public static String ttsMode(Context c) { return sp(c).getString("tts_mode", "bundled"); }
-    /** used in "bundled" mode for text without a built-in recording: system | cloud | azure */
-    public static String ttsFallback(Context c) { return sp(c).getString("tts_fallback", "system"); }
+    /** "bundled" (built-in clips, default), "azure" or "system" (Android TTS engine). The 1.7-and-earlier "cloud"
+     *  (OpenAI-compatible /audio/speech) was removed and reads as "bundled". */
+    public static String ttsMode(Context c) {
+        String m = sp(c).getString("tts_mode", "bundled");
+        return "azure".equals(m) || "system".equals(m) ? m : "bundled";
+    }
+    /** used in "bundled" mode for text without a built-in recording: system | azure */
+    public static String ttsFallback(Context c) { return "azure".equals(sp(c).getString("tts_fallback", "system")) ? "azure" : "system"; }
     public static void setTtsFallback(Context c, String f) { sp(c).edit().putString("tts_fallback", f).apply(); }
-    /** the cloud TTS provider currently in effect ("cloud" / "azure"), or null for the system engine */
+    /** "azure" when Azure TTS is in effect (as the mode or as the fallback of the built-in clips), else null */
     public static String cloudProvider(Context c) {
         String m = ttsMode(c);
-        if ("cloud".equals(m) || "azure".equals(m)) return m;
-        if ("bundled".equals(m)) {
-            String f = ttsFallback(c);
-            if ("cloud".equals(f) || "azure".equals(f)) return f;
-        }
+        if ("azure".equals(m) || ("bundled".equals(m) && "azure".equals(ttsFallback(c)))) return "azure";
         return null;
     }
     public static void setTtsMode(Context c, String m) { sp(c).edit().putString("tts_mode", m).apply(); }
-    /** preferred TTS engine package; "" = auto (prefer Google). */
-    public static String ttsEngine(Context c) { return sp(c).getString("tts_engine", ""); }
-    public static void setTtsEngine(Context c, String e) { sp(c).edit().putString("tts_engine", e).apply(); }
-    /** "system" (Android SpeechRecognizer) or "cloud" (OpenAI-compatible /audio/transcriptions). */
-    public static String asrMode(Context c) { return sp(c).getString("asr_mode", "system"); }
-    public static void setAsrMode(Context c, String m) { sp(c).edit().putString("asr_mode", m).apply(); }
-    /** preferred recognition service (flattened ComponentName); "" = auto (prefer Google). */
-    public static String asrService(Context c) { return sp(c).getString("asr_service", ""); }
-    public static void setAsrService(Context c, String s) { sp(c).edit().putString("asr_service", s).apply(); }
+    /** "offline" (on-device SenseVoice, default; the system recognizer stands in until its model is downloaded),
+     *  "cloud" (OpenAI-compatible /audio/transcriptions) or "system" (Android SpeechRecognizer). */
+    public static String asrMode(Context c) {
+        // 1.7 and earlier stored "system" / "cloud" under asr_mode with "system" as default; keep an explicit cloud choice
+        String m = sp(c).getString("asr_mode2", "cloud".equals(sp(c).getString("asr_mode", "")) ? "cloud" : "offline");
+        return "cloud".equals(m) || "system".equals(m) ? m : "offline";
+    }
+    public static void setAsrMode(Context c, String m) { sp(c).edit().putString("asr_mode2", m).apply(); }
     /** last recognition service that worked for a language (auto mode) */
     public static String asrOk(Context c, String lang) { return sp(c).getString("asr_ok_" + lang, ""); }
     public static void setAsrOk(Context c, String lang, String svc) { sp(c).edit().putString("asr_ok_" + lang, svc).apply(); }
@@ -94,15 +96,8 @@ public final class Store {
     public static String audioKeyRaw(Context c) { return sp(c).getString("audio_key", ""); }
     /** falls back to the chat API key when empty */
     public static String audioKey(Context c) { String k = audioKeyRaw(c); return k.length() > 0 ? k : apiKey(c); }
-    public static String ttsModel(Context c) { return sp(c).getString("tts_model", "FunAudioLLM/CosyVoice2-0.5B"); }
-    public static String ttsVoice(Context c, String lang) {
-        return sp(c).getString("tts_voice_" + lang, "ja".equals(lang) ? "FunAudioLLM/CosyVoice2-0.5B:claire" : "FunAudioLLM/CosyVoice2-0.5B:anna");
-    }
     public static String asrModel(Context c) { return sp(c).getString("asr_model", "FunAudioLLM/SenseVoiceSmall"); }
-    public static void setAudio(Context c, String base, String key, String ttsModel, String voiceEn, String voiceJa, String asrModel) {
-        sp(c).edit().putString("audio_base", base.trim()).putString("audio_key", key.trim()).putString("tts_model", ttsModel.trim())
-                .putString("tts_voice_en", voiceEn.trim()).putString("tts_voice_ja", voiceJa.trim()).putString("asr_model", asrModel.trim()).apply();
-    }
+    public static void setAudioKey(Context c, String key) { sp(c).edit().putString("audio_key", key.trim()).apply(); }
     public static boolean audioReady(Context c) { return audioKey(c).length() > 0 && audioBase(c).length() > 0; }
 
     // Microsoft Azure neural TTS
@@ -115,10 +110,6 @@ public final class Store {
         sp(c).edit().putString("azure_key", key.trim()).putString("azure_region", region.trim()).apply();
     }
     public static void setAzureVoice(Context c, String lang, String v) { sp(c).edit().putString("azure_voice_" + lang, v.trim()).apply(); }
-
-    /** chosen system (Google) voice name per language; "" = auto */
-    public static String sysVoice(Context c, String lang) { return sp(c).getString("sys_voice_" + lang, ""); }
-    public static void setSysVoice(Context c, String lang, String v) { sp(c).edit().putString("sys_voice_" + lang, v).apply(); }
 
     // ------------------------------------------------------------------ content packs & custom scenarios
 
@@ -404,25 +395,26 @@ public final class Store {
     }
 
     /**
-     * Adaptive picker: ~30% review of weak sentences, otherwise new / low-score sentences at the current level.
+     * Adaptive picker: ~30% sentences due for review (most overdue first), otherwise new / low-score sentences at the
+     * current level.
      */
     public static Content.Sentence nextSentence(Context c, String lang, String excludeId) {
         Random rnd = new Random();
         int lv = level(c, lang);
         List<Content.Sentence> all = allSentences(c, lang);
-        List<Content.Sentence> weak = new ArrayList<Content.Sentence>();
         List<Content.Sentence> fresh = new ArrayList<Content.Sentence>();
         List<Content.Sentence> atLevel = new ArrayList<Content.Sentence>();
         for (Content.Sentence s : all) {
             if (s.id.equals(excludeId)) continue;
             int last = lastScore(c, lang, s.id);
-            if (last >= 0 && last < 75) weak.add(s);
             if (s.level == lv) {
                 atLevel.add(s);
                 if (last < 0) fresh.add(s);
             }
         }
-        if (!weak.isEmpty() && (rnd.nextInt(100) < 30 || fresh.isEmpty())) return weak.get(rnd.nextInt(weak.size()));
+        List<Content.Sentence> due = dueSentences(c, lang);
+        for (int i = due.size() - 1; i >= 0; i--) if (due.get(i).id.equals(excludeId)) due.remove(i);
+        if (!due.isEmpty() && (rnd.nextInt(100) < 30 || fresh.isEmpty())) return due.get(0);
         if (!fresh.isEmpty()) return fresh.get(rnd.nextInt(fresh.size()));
         if (!atLevel.isEmpty()) {
             // all seen: lean towards the lowest scores
@@ -437,13 +429,76 @@ public final class Store {
         return all.get(rnd.nextInt(all.size()));
     }
 
-    public static List<Content.Sentence> weakSentences(Context c, String lang) {
+    // ------------------------------------------------------------------ spaced repetition (FSRS, see Srs)
+
+    /** The sentence's review state; reps == 0 when it was never scheduled. */
+    public static Srs.Card srsCard(Context c, String lang, String id) {
+        return card(obj(c, "srs_" + lang).optJSONArray(id));
+    }
+
+    private static Srs.Card card(JSONArray a) {
+        Srs.Card k = new Srs.Card();
+        if (a != null && a.length() >= 6) {
+            k.s = a.optDouble(0); k.d = a.optDouble(1); k.last = a.optLong(2); k.due = a.optLong(3);
+            k.reps = a.optInt(4); k.lapses = a.optInt(5);
+        }
+        return k;
+    }
+
+    /** Schedules the sentence's next review from a shadowing score (call once per time the sentence is shown). */
+    public static Srs.Card srsReview(Context c, String lang, String id, int score) {
+        Srs.Card k = Srs.review(srsCard(c, lang, id), Srs.rating(score), System.currentTimeMillis());
+        JSONObject o = obj(c, "srs_" + lang);
+        try {
+            JSONArray a = new JSONArray();
+            a.put(Math.round(k.s * 1000) / 1000.0).put(Math.round(k.d * 1000) / 1000.0).put(k.last).put(k.due).put(k.reps).put(k.lapses);
+            o.put(id, a);
+        } catch (Exception ignored) { }
+        put(c, "srs_" + lang, o);
+        return k;
+    }
+
+    /**
+     * Sentences due for review now, most at risk of being forgotten first. Sentences scored before 1.7 (no review
+     * state yet) count as due when their last score was below 75, as the old weak-sentence list did.
+     */
+    public static List<Content.Sentence> dueSentences(Context c, String lang) {
+        final long now = System.currentTimeMillis();
+        JSONObject srs = obj(c, "srs_" + lang), lastScores = obj(c, "last_" + lang);
+        final Map<String, Double> risk = new HashMap<String, Double>();
         List<Content.Sentence> out = new ArrayList<Content.Sentence>();
         for (Content.Sentence s : allSentences(c, lang)) {
-            int last = lastScore(c, lang, s.id);
-            if (last >= 0 && last < 75) out.add(s);
+            if (risk.containsKey(s.id)) continue;
+            if (srs.has(s.id)) {
+                Srs.Card k = card(srs.optJSONArray(s.id));
+                if (k.reps > 0 && k.due <= now) {
+                    risk.put(s.id, Srs.retrievability((now - k.last) / (double) Srs.DAY, k.s));
+                    out.add(s);
+                }
+            } else {
+                int last = lastScores.optInt(s.id, -1);
+                if (last >= 0 && last < 75) { risk.put(s.id, last / 1000.0); out.add(s); }
+            }
         }
+        Collections.sort(out, new Comparator<Content.Sentence>() {
+            public int compare(Content.Sentence a, Content.Sentence b) { return Double.compare(risk.get(a.id), risk.get(b.id)); }
+        });
         return out;
+    }
+
+    /** Number of scheduled sentences that become due within the next {@code days} days (not counting those due now). */
+    public static int dueSoon(Context c, String lang, int days) {
+        long now = System.currentTimeMillis(), until = now + days * Srs.DAY;
+        JSONObject srs = obj(c, "srs_" + lang);
+        int n = 0;
+        Iterator<String> it = srs.keys();
+        while (it.hasNext()) {
+            JSONArray a = srs.optJSONArray(it.next());
+            if (a == null || a.length() < 6) continue;
+            long due = a.optLong(3);
+            if (due > now && due <= until) n++;
+        }
+        return n;
     }
 
     public static Content.Sentence findSentence(Context c, String lang, String id) {
@@ -602,7 +657,7 @@ public final class Store {
     /** Clears learning progress but keeps settings, API config, content packs and custom scenarios. */
     public static void resetProgress(Context c) {
         SharedPreferences p = sp(c);
-        String[] prefixes = {"best_", "last_", "recent_", "weak_", "issue_", "pair_", "listen_", "ai_", "kana", "streak",
+        String[] prefixes = {"best_", "last_", "recent_", "weak_", "issue_", "pair_", "listen_", "ai_", "kana", "streak", "srs_",
                 "last_day", "today_", "total_count", "level_"};
         SharedPreferences.Editor e = p.edit();
         for (String k : new ArrayList<String>(p.getAll().keySet())) {

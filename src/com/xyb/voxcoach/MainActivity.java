@@ -136,36 +136,84 @@ public class MainActivity extends Activity {
         sv.addView(body);
         setContentView(sv);
 
-        // hero
-        LinearLayout hero = UI.vbox(this);
-        hero.setBackground(UI.gradient(this, UI.PRIMARY, UI.ACCENT, 24));
-        int hp = UI.dp(this, 20);
-        hero.setPadding(hp, hp, hp, hp);
+        // header: title + settings, language switch
         LinearLayout titleRow = UI.hbox(this);
-        titleRow.addView(UI.text(this, "VoxCoach", 26, Color.WHITE, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView gear = UI.text(this, "⚙️", 22, Color.WHITE, false);
-        gear.setPadding(UI.dp(this, 8), 0, 0, 0);
+        titleRow.addView(UI.text(this, "VoxCoach", 26, UI.TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView gear = UI.text(this, "⚙️", 20, UI.TEXT, false);
+        gear.setGravity(Gravity.CENTER);
+        gear.setBackground(UI.ripple(this, UI.round(this, UI.CARD, 20)));
         gear.setOnClickListener(go(SettingsActivity.class));
-        titleRow.addView(gear);
-        hero.addView(titleRow);
-        hero.addView(UI.text(this, "ja".equals(lang) ? "今日も話してみましょう！" : "Let's speak a little today!", 15, 0xDDFFFFFF, false));
-        LinearLayout langRow = UI.hbox(this);
-        langRow.addView(langPill("🇺🇸 English", "en", lang), UI.lpw(this, 1, 4));
-        langRow.addView(langPill("🇯🇵 日本語", "ja", lang), UI.lpw(this, 1, 4));
-        hero.addView(langRow, UI.matchWrap(this, -4, 14, -4, 0));
-        body.addView(hero, UI.matchWrap(this, 0, 0, 0, 14));
+        titleRow.addView(gear, new LinearLayout.LayoutParams(UI.dp(this, 40), UI.dp(this, 40)));
+        body.addView(titleRow, UI.matchWrap(this, 4, 0, 0, 2));
+        body.addView(UI.text(this, "ja".equals(lang) ? "今日も話してみましょう！" : "Let's speak a little today!", 14, UI.SUB, false),
+                UI.matchWrap(this, 4, 0, 0, 14));
+        LinearLayout seg = UI.segmentTrack(this);
+        seg.addView(langPill("🇺🇸 English", "en", lang), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        seg.addView(langPill("🇯🇵 日本語", "ja", lang), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        body.addView(seg, UI.matchWrap(this, 0, 0, 0, 14));
 
-        // stats
+        // today: progress ring + streak / level / speed, then the main action
+        int goal = Store.goal(this), today = Store.todayCount(this);
         LinearLayout stats = UI.card(this);
         LinearLayout row = UI.hbox(this);
-        row.addView(stat("🔥 " + Store.streak(this), "连续天数"), UI.lpw(this, 1, 0));
-        row.addView(stat(Store.todayCount(this) + "/" + Store.goal(this), "今日练习"), UI.lpw(this, 1, 0));
-        row.addView(stat(Content.levelName(lang, Store.level(this, lang)).split(" ")[0], "当前等级"), UI.lpw(this, 1, 0));
-        row.addView(stat(String.format("%.2fx", Store.listenSpeed(this, lang)), "听力语速"), UI.lpw(this, 1, 0));
+        row.addView(UI.ring(this, goal == 0 ? 0f : today / (float) goal, Math.min(999, today * 100 / Math.max(1, goal)) + "%",
+                today >= goal ? UI.GREEN : UI.PRIMARY), new LinearLayout.LayoutParams(UI.dp(this, 76), UI.dp(this, 76)));
+        LinearLayout info = UI.vbox(this);
+        LinearLayout tl = UI.hbox(this);
+        tl.addView(UI.text(this, "今日练习", 18, UI.TEXT, true));
+        TextView badge = UI.text(this, today >= goal ? "已完成" : today > 0 ? "进行中" : "未开始", 11, today >= goal ? UI.GREEN : UI.SUB, false);
+        int bp = UI.dp(this, 6);
+        badge.setPadding(bp, UI.dp(this, 1), bp, UI.dp(this, 1));
+        badge.setBackground(UI.round(this, today >= goal ? 0xFFE3F4E9 : 0xFFEEF0F4, 6));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.setMargins(UI.dp(this, 8), 0, 0, 0);
+        tl.addView(badge, blp);
+        info.addView(tl);
+        info.addView(UI.text(this, today + " / " + goal + " 题", 14, UI.SUB, false), UI.matchWrap(this, 0, 2, 0, 0));
+        info.addView(UI.text(this, "🔥 " + Store.streak(this) + " 天   ·   " + Content.levelName(lang, Store.level(this, lang)).split(" ")[0]
+                + "   ·   听力 " + String.format("%.2fx", Store.listenSpeed(this, lang)), 13, UI.SUB, false), UI.matchWrap(this, 0, 6, 0, 0));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        ilp.setMargins(UI.dp(this, 16), 0, 0, 0);
+        row.addView(info, ilp);
         stats.addView(row);
-        stats.addView(UI.bar(this, Store.goal(this), Math.min(Store.goal(this), Store.todayCount(this)), UI.GREEN),
-                UI.matchWrap(this, 0, 12, 0, 0));
+        int due = Store.dueSentences(this, lang).size();
+        TextView cta = UI.button(this, due > 0 ? "开始跟读 · 先复习 " + due + " 句" : "开始跟读", true);
+        cta.setOnClickListener(go(due > 0 ? ReviewActivity.class : PracticeActivity.class));
+        stats.addView(cta, UI.matchWrap(this, 0, 16, 0, 0));
         body.addView(stats, UI.matchWrap(this, 0, 0, 0, 14));
+
+        // setup hints (at most one)
+        if ("offline".equals(Store.asrMode(this)) && !LocalAsr.modelReady(this)) {
+            LinearLayout warn = UI.card(this);
+            warn.addView(UI.text(this, "🎤 下载离线识别，跟读评分更稳", 15, UI.PRIMARY, true));
+            warn.addView(UI.text(this, Rec.available(this)
+                            ? "一次下载约 230MB（国内直连），之后识别不用联网、不用代理，也不依赖手机自带的识别服务。点这里下载。"
+                            : "跟读评分需要语音识别，这台手机的系统识别不可用。下载离线识别（约 230MB，国内直连）后就能用。点这里下载。",
+                    13, UI.SUB, false), UI.matchWrap(this, 0, 6, 0, 0));
+            warn.setOnClickListener(go(VoiceActivity.class));
+            body.addView(warn, UI.matchWrap(this, 0, 0, 0, 14));
+        } else if (!Rec.available(this)) {
+            LinearLayout warn = UI.card(this);
+            warn.addView(UI.text(this, "⚠️ 语音识别不可用", 15, UI.RED, true));
+            warn.addView(UI.text(this, "跟读评分需要语音识别。点这里到「语音环境」下载离线识别。", 13, UI.SUB, false),
+                    UI.matchWrap(this, 0, 6, 0, 0));
+            warn.setOnClickListener(go(VoiceActivity.class));
+            body.addView(warn, UI.matchWrap(this, 0, 0, 0, 14));
+        } else if ("ja".equals(lang) && "system".equals(Store.ttsMode(this)) && !Speaker.installed(this, Speaker.GOOGLE_TTS)) {
+            LinearLayout warn = UI.card(this);
+            warn.addView(UI.text(this, "🔊 日语示范发音可能无法播放", 15, UI.ORANGE, true));
+            warn.addView(UI.text(this, "示范发音设成了系统引擎，而国行手机自带引擎一般不支持日语。点这里到「语音环境」切回内置离线音。", 13, UI.SUB, false),
+                    UI.matchWrap(this, 0, 6, 0, 0));
+            warn.setOnClickListener(go(VoiceActivity.class));
+            body.addView(warn, UI.matchWrap(this, 0, 0, 0, 14));
+        } else if (!Store.aiReady(this)) {
+            LinearLayout hint = UI.card(this);
+            hint.addView(UI.text(this, "💡 填入 AI 接口即可解锁：情景对话、AI 发音诊断、按弱项自动出题", 14, UI.TEXT, true));
+            hint.addView(UI.text(this, "支持任意 OpenAI 兼容接口：DeepSeek、通义千问、Kimi、智谱、OpenAI…", 13, UI.SUB, false),
+                    UI.matchWrap(this, 0, 6, 0, 0));
+            hint.setOnClickListener(go(SettingsActivity.class));
+            body.addView(hint, UI.matchWrap(this, 0, 0, 0, 14));
+        }
 
         // weak points
         List<String[]> issues = Store.issues(this, lang);
@@ -187,55 +235,29 @@ public class MainActivity extends Activity {
         weak.setOnClickListener(go(ReviewActivity.class));
         body.addView(weak, UI.matchWrap(this, 0, 0, 0, 14));
 
-        // menu grid
-        int weakCount = Store.weakSentences(this, lang).size();
+        // practice list
+        body.addView(UI.label(this, "练习"), UI.matchWrap(this, 4, 6, 0, 8));
+        int weakCount = due;
         addRow(body,
                 tile("🎯", "发音跟读", "逐词打分 · 自动纠音", PracticeActivity.class),
                 tile("🎧", "听写训练", "语速自适应 " + String.format("%.2fx", Store.listenSpeed(this, lang)), DictationActivity.class));
         addRow(body,
                 tile("👂", "听辨训练", "ja".equals(lang) ? "长音 · 促音 · 清浊音" : "L/R · TH · 长短元音", PairsActivity.class),
                 tile("💬", "AI 情景对话", "角色扮演 · 实时纠错", ChatActivity.class));
-        View review = tile("📚", "弱项复习", weakCount > 0 ? weakCount + " 句待复习" : "暂无待复习", ReviewActivity.class);
+        View review = tile("📚", "弱项复习", weakCount > 0 ? "今天 " + weakCount + " 句到期" : "今天没有到期的句子", ReviewActivity.class);
         if ("ja".equals(lang)) {
             addRow(body, tile("あ", "五十音", "假名表 · 认读 · 听音 · 跟读", KanaActivity.class), review);
-            addRow(body, tile("🔊", "语音环境", "引擎 / 日语语音包 / 在线语音", VoiceActivity.class),
+            addRow(body, tile("🔊", "语音环境", Rec.summary(this), VoiceActivity.class),
                     tile("⚙️", "设置", Store.aiReady(this) ? "AI 已连接 · " + Store.apiModel(this) : "配置 AI 接口", SettingsActivity.class));
         } else {
             addRow(body, review,
                     tile("⚙️", "设置", Store.aiReady(this) ? "AI 已连接 · " + Store.apiModel(this) : "配置 AI 接口", SettingsActivity.class));
         }
 
-        if (!Rec.available(this)) {
-            LinearLayout warn = UI.card(this);
-            warn.addView(UI.text(this, "⚠️ 没有检测到系统语音识别服务", 15, UI.RED, true));
-            warn.addView(UI.text(this, "跟读评分需要语音识别：安装「Google」App，或在「语音环境」里开启在线识别（国内直连）。点这里去设置。", 13, UI.SUB, false),
-                    UI.matchWrap(this, 0, 6, 0, 0));
-            warn.setOnClickListener(go(VoiceActivity.class));
-            body.addView(warn, UI.matchWrap(this, 0, 6, 0, 0));
-        } else if ("ja".equals(lang) && "system".equals(Store.ttsMode(this)) && !Speaker.installed(this, Speaker.GOOGLE_TTS)) {
-            LinearLayout warn = UI.card(this);
-            warn.addView(UI.text(this, "🔊 日语示范发音可能无法播放", 15, UI.ORANGE, true));
-            warn.addView(UI.text(this, "没有检测到 Google 语音服务（国行手机自带引擎一般不支持日语）。点这里：安装 Google 语音服务并下载日语包，或切换到在线 TTS。", 13, UI.SUB, false),
-                    UI.matchWrap(this, 0, 6, 0, 0));
-            warn.setOnClickListener(go(VoiceActivity.class));
-            body.addView(warn, UI.matchWrap(this, 0, 6, 0, 0));
-        } else if (!Store.aiReady(this)) {
-            LinearLayout hint = UI.card(this);
-            hint.addView(UI.text(this, "💡 填入 AI 接口即可解锁：情景对话、AI 发音诊断、按弱项自动出题", 14, UI.TEXT, true));
-            hint.addView(UI.text(this, "支持任意 OpenAI 兼容接口：DeepSeek、通义千问、Kimi、智谱、OpenAI…", 13, UI.SUB, false),
-                    UI.matchWrap(this, 0, 6, 0, 0));
-            hint.setOnClickListener(go(SettingsActivity.class));
-            body.addView(hint, UI.matchWrap(this, 0, 6, 0, 0));
-        }
     }
 
     private TextView langPill(String label, final String code, String current) {
-        boolean on = code.equals(current);
-        TextView t = UI.text(this, label, 15, on ? UI.PRIMARY : Color.WHITE, true);
-        t.setGravity(Gravity.CENTER);
-        int pv = UI.dp(this, 9);
-        t.setPadding(0, pv, 0, pv);
-        t.setBackground(UI.ripple(this, UI.round(this, on ? Color.WHITE : 0x33FFFFFF, 20)));
+        TextView t = UI.segment(this, label, code.equals(current));
         t.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Store.setLang(MainActivity.this, code);
@@ -245,39 +267,27 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private View stat(String big, String label) {
-        LinearLayout l = UI.vbox(this);
-        l.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView a = UI.text(this, big, 18, UI.TEXT, true);
-        a.setGravity(Gravity.CENTER);
-        l.addView(a);
-        TextView b = UI.text(this, label, 12, UI.SUB, false);
-        b.setGravity(Gravity.CENTER);
-        l.addView(b);
-        return l;
-    }
-
+    /** One practice entry: icon box, title + subtitle, chevron (a white card row, as in Echo-Loop's step list). */
     private View tile(String icon, String title, String sub, Class<?> target) {
-        LinearLayout t = UI.card(this);
-        t.setMinimumHeight(UI.dp(this, 112));
-        t.setBackground(UI.ripple(this, UI.round(this, UI.CARD, 18)));
-        t.addView(UI.text(this, icon, 26, UI.TEXT, false));
-        t.addView(UI.text(this, title, 16, UI.TEXT, true), UI.matchWrap(this, 0, 6, 0, 0));
-        t.addView(UI.text(this, sub, 12, UI.SUB, false), UI.matchWrap(this, 0, 2, 0, 0));
+        LinearLayout t = UI.hbox(this);
+        int p = UI.dp(this, 14);
+        t.setPadding(p, p, UI.dp(this, 12), p);
+        t.setBackground(UI.ripple(this, UI.round(this, UI.CARD, UI.RADIUS)));
+        t.addView(UI.iconBox(this, icon, UI.LIGHT, 44));
+        LinearLayout tx = UI.vbox(this);
+        tx.addView(UI.text(this, title, 16, UI.TEXT, true));
+        tx.addView(UI.text(this, sub, 13, UI.SUB, false), UI.matchWrap(this, 0, 2, 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        lp.setMargins(UI.dp(this, 14), 0, UI.dp(this, 8), 0);
+        t.addView(tx, lp);
+        t.addView(UI.text(this, "›", 22, UI.HINT, false));
         t.setOnClickListener(go(target));
         return t;
     }
 
     private void addRow(LinearLayout body, View a, View b) {
-        LinearLayout row = UI.hbox(this);
-        row.setGravity(Gravity.TOP);
-        LinearLayout.LayoutParams pa = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        pa.setMargins(0, 0, UI.dp(this, 6), 0);
-        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        pb.setMargins(UI.dp(this, 6), 0, 0, 0);
-        row.addView(a, pa);
-        row.addView(b, pb);
-        body.addView(row, UI.matchWrap(this, 0, 0, 0, 12));
+        body.addView(a, UI.matchWrap(this, 0, 0, 0, 10));
+        body.addView(b, UI.matchWrap(this, 0, 0, 0, 10));
     }
 
     private View.OnClickListener go(final Class<?> target) {

@@ -20,13 +20,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Speech output with four sources (Store.ttsMode):
+ * Speech output with three sources (Store.ttsMode):
  *  - bundled (default): built-in offline clips (AudioBank); anything without a clip goes to the fallback (Store.ttsFallback)
  *  - system:  Android TextToSpeech, preferring Google's engine
- *  - cloud:   OpenAI-compatible /audio/speech (SiliconFlow, OpenAI ...), cached as mp3
  *  - azure:   Microsoft Azure neural TTS, cached as mp3
  * Items of a list are played one by one; each item independently uses the best available source.
- * In cloud / azure mode a built-in clip is used instead of the network when Azure is set to the voice the clips were
+ * In azure mode a built-in clip is used instead of the network when Azure is set to the voice the clips were
  * made with, and for 5 minutes after an online failure (the failing item itself is retried from the clip too).
  */
 public class Speaker implements TextToSpeech.OnInitListener {
@@ -65,10 +64,8 @@ public class Speaker implements TextToSpeech.OnInitListener {
         else ready = true;
     }
 
-    /** The engine to use: user choice, else Google if installed, else system default (null). */
+    /** The engine to use: Google if installed, else the system default (null). */
     public static String engine(Context c) {
-        String e = Store.ttsEngine(c);
-        if (e.length() > 0 && installed(c, e)) return e;
         if (installed(c, GOOGLE_TTS)) return GOOGLE_TTS;
         return null;
     }
@@ -84,7 +81,7 @@ public class Speaker implements TextToSpeech.OnInitListener {
 
     public static Locale locale(Context c, String lang) {
         if ("ja".equals(lang)) return Locale.JAPAN;
-        return "UK".equals(Store.accent(c)) ? Locale.UK : Locale.US;
+        return Locale.US;
     }
 
     @Override
@@ -101,11 +98,7 @@ public class Speaker implements TextToSpeech.OnInitListener {
         try {
             Set<Voice> voices = tts.getVoices();
             Voice best = null;
-            String chosen = Store.sysVoice(ctx, lang);
-            if (voices != null && chosen.length() > 0) {
-                for (Voice v : voices) if (chosen.equals(v.getName())) best = v;
-            }
-            if (voices != null && best == null) {
+            if (voices != null) {
                 for (Voice v : voices) {
                     Locale vl = v.getLocale();
                     if (vl == null || !vl.getLanguage().equals(loc.getLanguage())) continue;

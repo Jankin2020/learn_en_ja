@@ -92,6 +92,7 @@ public class PairsActivity extends Activity {
 
         sp = new Speaker(this, lang);
         rec = new Rec(this);
+        Rec.prepare(this, lang);
         next();
     }
 

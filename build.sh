@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds VoxCoach without Gradle: aapt -> javac -> dx -> zipalign -> apksigner
-# Needs: JDK (8+), Android platform android.jar (API 23+), aapt, dx (dalvik-exchange), zipalign, apksigner
+# Needs: JDK (8+), Android platform android.jar (API 23+), aapt, dx (dalvik-exchange), zipalign, apksigner, curl
 # Debian/Ubuntu: apt install android-sdk-platform-23 aapt dalvik-exchange zipalign apksigner
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -8,6 +8,33 @@ ANDROID_JAR="${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.ja
 DX="${DX:-$(command -v dalvik-exchange || command -v dx)}"
 OUT=build
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
+
+# Offline speech recognition: sherpa-onnx's prebuilt JNI + onnxruntime (Apache-2.0 / MIT), pinned and checked.
+# Fetched once into .deps/ and lib/ (both git-ignored); the APK ships them under lib/<abi>/.
+SHERPA_VER=2.0.3
+SHERPA_SHA=2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0
+ABIS="arm64-v8a armeabi-v7a"
+need_libs=0
+for abi in $ABIS; do
+  for so in libonnxruntime.so libsherpa-onnx-jni.so; do [ -f "lib/$abi/$so" ] || need_libs=1; done
+done
+if [ $need_libs = 1 ]; then
+  echo "[0/6] sherpa-onnx $SHERPA_VER native libraries"
+  TB=".deps/sherpa-onnx-v$SHERPA_VER-android.tar.bz2"
+  mkdir -p .deps
+  if [ ! -f "$TB" ] || ! echo "$SHERPA_SHA  $TB" | sha256sum -c --status; then
+    curl -fL --retry 3 -o "$TB.part" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$SHERPA_VER/sherpa-onnx-v$SHERPA_VER-android.tar.bz2"
+    mv "$TB.part" "$TB"
+  fi
+  echo "$SHERPA_SHA  $TB" | sha256sum -c --status || { echo "sherpa-onnx tarball checksum mismatch" >&2; exit 1; }
+  rm -rf .deps/x && mkdir -p .deps/x
+  tar xjf "$TB" -C .deps/x
+  for abi in $ABIS; do
+    mkdir -p "lib/$abi"
+    cp ".deps/x/jniLibs/$abi/libonnxruntime.so" ".deps/x/jniLibs/$abi/libsherpa-onnx-jni.so" "lib/$abi/"
+  done
+  rm -rf .deps/x
+fi
 
 echo "[1/6] aapt: resources + R.java"
 ASSETS=""; [ -d assets ] && ASSETS="-A assets"
@@ -24,6 +51,7 @@ echo "[3/6] dex"
 echo "[4/6] package"
 cp "$OUT/res.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && zip -q ../unsigned.apk classes.dex)
+for abi in $ABIS; do zip -q "$OUT/unsigned.apk" "lib/$abi/libonnxruntime.so" "lib/$abi/libsherpa-onnx-jni.so"; done
 
 echo "[5/6] zipalign"
 zipalign -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"

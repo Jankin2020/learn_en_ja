@@ -115,20 +115,6 @@ public class SettingsActivity extends Activity {
         }
         le.addView(gr, UI.matchWrap(this, -3, 0, -3, 0));
 
-        le.addView(UI.text(this, "英语口音（发音示范 + 识别）", 12, UI.SUB, false), UI.matchWrap(this, 0, 10, 0, 4));
-        LinearLayout ac = UI.hbox(this);
-        final TextView us = UI.chip(this, "🇺🇸 美音", "US".equals(Store.accent(this)));
-        final TextView uk = UI.chip(this, "🇬🇧 英音", "UK".equals(Store.accent(this)));
-        us.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { Store.setAccent(SettingsActivity.this, "US"); UI.setChip(SettingsActivity.this, us, true); UI.setChip(SettingsActivity.this, uk, false); }
-        });
-        uk.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { Store.setAccent(SettingsActivity.this, "UK"); UI.setChip(SettingsActivity.this, uk, true); UI.setChip(SettingsActivity.this, us, false); }
-        });
-        ac.addView(us, UI.lpw(this, 1, 3));
-        ac.addView(uk, UI.lpw(this, 1, 3));
-        le.addView(ac, UI.matchWrap(this, -3, 0, -3, 0));
-
         le.addView(UI.text(this, "示范语速（跟读 / 对话的基础语速）", 12, UI.SUB, false), UI.matchWrap(this, 0, 10, 0, 4));
         final float[] rates = {0.8f, 0.9f, 0.95f, 1.0f, 1.1f};
         final List<TextView> rChips = new ArrayList<TextView>();
@@ -161,10 +147,9 @@ public class SettingsActivity extends Activity {
         // ---------------- voice
         LinearLayout vc = UI.card(this);
         vc.addView(UI.text(this, "🔊 语音环境", 16, UI.TEXT, true));
-        String tm = "bundled".equals(Store.ttsMode(this)) ? "内置离线音（" + AudioBank.assetCount(this) + " 条录音）" : "azure".equals(Store.ttsMode(this)) ? "微软 Azure · " + Store.azureVoice(this, Store.lang(this)) : "cloud".equals(Store.ttsMode(this)) ? "在线 TTS" : (Speaker.engine(this) == null ? "系统默认引擎" : Speaker.engine(this));
-        String am = "cloud".equals(Store.asrMode(this)) ? "在线识别" : (Rec.available(this) ? "系统识别" : "❌ 不可用");
-        vc.addView(UI.text(this, "合成：" + tm + "\n识别：" + am, 13, UI.SUB, false), UI.matchWrap(this, 0, 6, 0, 8));
-        TextView openVoice = UI.button(this, "语音引擎 / 日语语音包 / 在线语音 ›", false);
+        String tm = "bundled".equals(Store.ttsMode(this)) ? "内置离线音（" + AudioBank.assetCount(this) + " 条录音）" : "azure".equals(Store.ttsMode(this)) ? "微软 Azure · " + Store.azureVoice(this, Store.lang(this)) : (Speaker.engine(this) == null ? "系统默认引擎" : Speaker.engine(this));
+        vc.addView(UI.text(this, "示范发音：" + tm + "\n语音识别：" + Rec.summary(this), 13, UI.SUB, false), UI.matchWrap(this, 0, 6, 0, 8));
+        TextView openVoice = UI.button(this, "示范发音 / 离线识别 / 测试 ›", false);
         openVoice.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { startActivity(new Intent(SettingsActivity.this, VoiceActivity.class)); }
         });
