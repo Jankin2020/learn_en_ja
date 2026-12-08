@@ -8,6 +8,30 @@ $user = "Jankin2020"
 $repo = "learn_en_ja"
 
 Set-Location $PSScriptRoot
+
+# 打标签前检查版本号：Android 不允许同号覆盖、也不允许降级，忘了改 versionCode 发出去的 APK 就装不上
+function Get-ManifestVersion([string]$xml) {
+    $code = $null; $name = $null
+    if ($xml -match 'android:versionCode="(\d+)"') { $code = [int]$Matches[1] }
+    if ($xml -match 'android:versionName="([^"]+)"') { $name = $Matches[1] }
+    return @{ Code = $code; Name = $name }
+}
+
+function Test-ReleaseTag([string]$tag) {
+    if ($tag -notmatch '^v\d+(\.\d+)*$') { return "版本号要写成 v1.9 这样的格式" }
+    $cur = Get-ManifestVersion (Get-Content AndroidManifest.xml -Raw -Encoding UTF8)
+    if ("v$($cur.Name)" -ne $tag) { return "AndroidManifest.xml 里的 versionName 是 $($cur.Name)，和 $tag 对不上" }
+    git fetch -q origin --tags 2>$null
+    if (git tag --list $tag) { return "标签 $tag 已经存在" }
+    $last = git tag --list 'v*' --sort=-v:refname | Select-Object -First 1
+    if ($last) {
+        $prev = Get-ManifestVersion (git show "${last}:AndroidManifest.xml" 2>$null | Out-String)
+        if ($prev.Code -and $cur.Code -le $prev.Code) {
+            return "versionCode 是 $($cur.Code)，没有比上一版 $last 的 $($prev.Code) 大，手机会拒绝覆盖安装"
+        }
+    }
+    return $null
+}
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Host "没有找到 git，请先安装：https://git-scm.com/download/win （一路默认即可），装完重新打开 PowerShell 再运行。" -ForegroundColor Red
     exit 1
@@ -73,6 +97,12 @@ if ($LASTEXITCODE -ne 0) {
 
 $tag = Read-Host "要发布一个可下载的 APK 版本吗？输入版本号如 v1.2（直接回车跳过）"
 if ($tag) {
+    $problem = Test-ReleaseTag $tag
+    if ($problem) {
+        Write-Host "没有打标签：$problem" -ForegroundColor Red
+        Write-Host "代码已经推送了。改好 AndroidManifest.xml 的 versionCode / versionName 后重新运行本脚本，再输入 $tag。" -ForegroundColor Yellow
+        exit 1
+    }
     git tag $tag
     git push origin $tag
     Write-Host "已推送标签 $tag，几分钟后在 https://github.com/$user/$repo/releases 下载 APK" -ForegroundColor Green

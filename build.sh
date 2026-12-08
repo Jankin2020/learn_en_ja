@@ -13,7 +13,10 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 # Fetched once into .deps/ and lib/ (both git-ignored); the APK ships them under lib/<abi>/.
 SHERPA_VER=2.0.3
 SHERPA_SHA=2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0
-ABIS="arm64-v8a armeabi-v7a"
+# 64-bit ARM only: the target phone (Xiaomi K70) is arm64, and the 32-bit copy would add ~8 MB to the APK.
+# On a phone without a matching library LocalAsr.libOk() is false and recognition falls back to system / cloud.
+# Set ABIS="arm64-v8a armeabi-v7a" to ship both again.
+ABIS="${ABIS:-arm64-v8a}"
 need_libs=0
 for abi in $ABIS; do
   for so in libonnxruntime.so libsherpa-onnx-jni.so; do [ -f "lib/$abi/$so" ] || need_libs=1; done

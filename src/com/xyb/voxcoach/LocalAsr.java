@@ -10,7 +10,7 @@ import java.io.File;
  * On-device recognition (SenseVoice through sherpa-onnx): model download state and the shared recognizer.
  *
  * The model (~230 MB, {@link ModelFetch}) is downloaded once into filesDir; the native libraries ship in the APK
- * (arm64-v8a / armeabi-v7a). One recognizer is kept (it needs a few seconds and ~250 MB of RAM to load) and rebuilt
+ * (arm64-v8a only, see build.sh; other ABIs get libOk() == false). One recognizer is kept (it needs a few seconds and ~250 MB of RAM to load) and rebuilt
  * when the practice language changes, because SenseVoice takes the language from its config only.
  */
 final class LocalAsr {

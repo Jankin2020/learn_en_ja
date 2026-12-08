@@ -16,7 +16,8 @@
     练习页打开时 `Rec.prepare` 预加载；下载状态是静态的，离开语音环境页下载也继续。
   - `src/com/k2fsa/sherpa/onnx/` 是 sherpa-onnx java-api 原样复制（Apache-2.0）；`LibraryLoader` 是自写的（原版用 java.nio.file，API 26+）。
     JNI 按字段名读配置类，**这些类不要改名或删字段**。
-  - `build.sh` 第 0 步下载 sherpa-onnx Android 预编译包（固定版本 + SHA-256），把 arm64-v8a、armeabi-v7a 的 `libonnxruntime.so`、`libsherpa-onnx-jni.so`
+  - `build.sh` 第 0 步下载 sherpa-onnx Android 预编译包（固定版本 + SHA-256），把 arm64-v8a 的 `libonnxruntime.so`、`libsherpa-onnx-jni.so`
+    （2026-12-08 起只打 64 位，APK 小约 8MB；32 位手机上 `LocalAsr.libOk()` 为 false，退回系统 / 在线识别；`ABIS` 环境变量可改回两种）
     放到 `lib/`（git 忽略）再打进 APK。
 - 1.8 删掉的语音选项：英音 / 美音（`accent`）、在线 TTS（硅基流动 CosyVoice / OpenAI，旧的 `tts_mode=cloud` 读成 bundled）、系统引擎和音色手动选择、
   识别服务手动指定、Google 商店链接、配置指南。保留：内置离线音（默认）、Azure、系统引擎；离线 / 在线（只填硅基流动 Key）/ 系统识别。
@@ -68,6 +69,9 @@
 - 签名密钥是 `voxcoach.keystore`，密码 `voxcoach`。密钥只在本地，已被 .gitignore 排除。
   CI 里用 secret `KEYSTORE_BASE64` 签名，**丢了这个密钥就不能覆盖安装**。
 - 每次发版：把 Manifest 的 `versionCode` 加 1，并修改 `versionName`。
+  `push_to_github.ps1` 打 tag 前会检查：tag 格式 `v数字.数字…`、等于 `v` + versionName、tag 不存在、versionCode 大于上一个 `v*` tag 里的值；
+  不满足就不打 tag（代码照常推送）。不在 build.sh 里自动加 versionCode：CI 在 main 和 tag 上都会构建，自动加会让两次构建版本号不同。
+- `voxcoach.keystore` 只有本机一份（GitHub secret 读不回来），用户应把它作为附件备份到 Vaultwarden。
 
 ## 代码约定（重要）
 - 编译时用的是 android-23 的 android.jar，所以：
